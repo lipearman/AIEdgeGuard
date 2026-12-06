@@ -55,6 +55,8 @@ The [held-out evaluation procedure](behavior-evaluation.md#preparing-the-held-ou
 
 ## Release 4 Controlled response and operational release
 
+**Release 4A delivered 2026-12-07:** [Rate limiting](rate-limiting.md) adds a per-client-IP baseline limit on every public gateway route and a policy-gated `rate_limit` action. The action sets a per-IP gateway throttle in Redis with a TTL, which the gateway enforces through a fail-open forwardAuth service. Allowed targets, TTL, approval and rollback are covered by tests and by a live gateway test. Auto-execution stays off. Rollback uses the TTL or an operator CLI, not a dashboard control. Containment (host isolation) and roles/MFA are still open.
+
 1. Add action-specific notification, rate-limit and containment playbooks only after identity, authorization, allowed targets, TTL, approval and rollback are tested for each action.
 2. Add roles/MFA or an identity provider, read/write separation and redacted public-demo data. Preserve policy/executor separation and give the LLM no shell/firewall tools.
 3. Pin dependencies/images, automate schema/rollback tests and CI, and verify private management endpoints from a second client.

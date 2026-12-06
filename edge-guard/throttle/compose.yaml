@@ -1,0 +1,27 @@
+# Per-IP throttle check for the gateway (see throttle.py). Runs next to the
+# EdgeGuard Redis on the stage network; the gateway reaches it there as
+# http://aiedge-throttle:8080 through a fail-open failover service.
+#   docker compose -f compose.yaml up -d --build
+services:
+  throttle:
+    build: .
+    image: aiedge-throttle:latest
+    container_name: aiedge-throttle
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REFRESH_SECONDS: "2"
+      # The gateway itself, Tailscale serve via docker-proxy, and loopback.
+      TRUSTED_PROXIES: 127.0.0.1/32,::1/128,172.30.42.1/32
+    networks: [stage]
+
+networks:
+  stage:
+    external: true
+    name: aiedge-stage_stage

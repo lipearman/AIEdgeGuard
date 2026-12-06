@@ -547,22 +547,26 @@ async def update_decision_status(
         return row is not None
 
 
-async def count_recent_blocks(target: str, window_seconds: int) -> int:
-    """Enforced blocks for one target inside the cooldown window (repeat guard).
+async def count_recent_blocks(
+    target: str, window_seconds: int, action: str = "temporary_ip_block"
+) -> int:
+    """Enforced actions (default: blocks) for one target inside the cooldown
+    window (repeat guard).
 
-    Only decisions that actually reached CrowdSec count: a proposal that was
-    rejected or failed did not ban anything, so it must not start a cooldown.
+    Only decisions that were actually enforced count: a proposal that was
+    rejected or failed did not ban or throttle anything, so it must not start
+    a cooldown.
     """
     async with await _connect() as conn:
         cur = await conn.execute(
             """
             SELECT count(*) FROM decisions
              WHERE target = %s
-               AND action = 'temporary_ip_block'
+               AND action = %s
                AND status = 'executed'
                AND executed_at > now() - make_interval(secs => %s)
             """,
-            (target, max(0, int(window_seconds))),
+            (target, action, max(0, int(window_seconds))),
         )
         row = await cur.fetchone()
     return int(row[0]) if row else 0

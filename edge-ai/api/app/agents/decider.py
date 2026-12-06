@@ -18,6 +18,8 @@ from app.agents import decision, defense
 from app.config import settings
 from app.integrations import db
 
+ENFORCING_ACTIONS = ("temporary_ip_block", "rate_limit")
+
 
 async def decide_pending_once() -> int:
     pending = await db.list_analyzed_without_decision()
@@ -30,7 +32,17 @@ async def decide_pending_once() -> int:
         analysis = inc["analysis"] or {}
         proposal = analysis.get("recommended_action") or {}
         target = decision.resolve_target(proposal, inc["source_ip"] or "")
-        recent = await db.count_recent_blocks(target, cooldown_seconds) if target else 0
+        action = str(proposal.get("action_type") or "none").strip()
+        # the cooldown counts earlier enforcements of the SAME action
+        recent = (
+            await db.count_recent_blocks(
+                target,
+                cooldown_seconds,
+                action=action if action in ENFORCING_ACTIONS else "temporary_ip_block",
+            )
+            if target
+            else 0
+        )
         d = decision.evaluate(
             proposal=proposal,
             attack_type=analysis.get("attack_type") or "",

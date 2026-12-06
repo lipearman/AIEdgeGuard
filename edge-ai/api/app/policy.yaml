@@ -9,14 +9,22 @@ version: 1
 defaults:
   default_duration_seconds: 900
   max_duration_seconds: 3600
-  # cooldown = repeat-block guard. If a target was enforced-blocked
-  # cooldown_max_repeats times inside cooldown_seconds, a new proposal for the
-  # same target escalates to human approval instead of auto-executing again.
+  # cooldown = repeat-enforcement guard. If the same action (block or rate
+  # limit) was enforced on a target cooldown_max_repeats times inside
+  # cooldown_seconds, a new proposal of that action for the same target
+  # escalates to human approval instead of auto-executing again.
   cooldown_seconds: 1800
   cooldown_max_repeats: 1
+# Per-IP gateway throttle used by the rate_limit action (L1). The gateway also
+# has a fixed baseline for every client (edge-guard gateway: 50 req/s, burst
+# 200); this is the much tighter limit for one suspicious source.
+rate_limit:
+  requests_per_second: 2
+  burst: 10
 allowlist:
   actions: # the ONLY verbs the Defense executor accepts
     - temporary_ip_block
+    - rate_limit # gateway throttle with TTL (edge-guard/throttle)
   attack_types:
     - SQL Injection Attempt
     - Cross-Site Scripting Attempt

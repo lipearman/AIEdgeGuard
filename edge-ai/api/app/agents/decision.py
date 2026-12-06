@@ -90,7 +90,7 @@ def evaluate(
             checks=checks + [f"action={action}"],
         )
 
-    # 2. target: for IP blocks it must be the attacker IP
+    # 2. target: for IP blocks and rate limits it must be the attacker IP
     if not target:
         return Decision(
             "pending_approval",
@@ -183,17 +183,18 @@ def evaluate(
         )
     checks.append(f"confidence={confidence} severity={severity} ok")
 
-    # 7. cooldown: never auto-re-block a target that was enforced recently
+    # 7. cooldown: never auto-repeat an action enforced on this target recently
     max_repeats = int(defaults.get("cooldown_max_repeats") or 1)
     if recent_same_target >= max_repeats:
         cooldown = int(defaults.get("cooldown_seconds") or 1800)
+        verb = "rate-limited" if action == "rate_limit" else "blocked"
         checks.append(
-            f"cooldown: {recent_same_target} enforced block(s) within {cooldown}s"
+            f"cooldown: {recent_same_target} enforced {action}(s) within {cooldown}s"
         )
         return Decision(
             "pending_approval",
-            f"{target} was already blocked {recent_same_target} time(s) within "
-            f"{cooldown}s — repeat block requires human review",
+            f"{target} was already {verb} {recent_same_target} time(s) within "
+            f"{cooldown}s — repeat {action} requires human review",
             action=action,
             target=target,
             duration_seconds=duration,
