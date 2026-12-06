@@ -11,12 +11,16 @@
 #         (see edge-ai/api/app/config.py) and only when ATTACK_ENABLED=true.
 #
 # Deploy: docker compose -f lab/docker-compose.yml up -d  (from repo root)
+#
+# restart: "no" — the live Attack Lab runs on ai-edge-server; this copy must
+# not come back by itself on llm-server after a reboot or Docker restart.
+# Start it by hand only when you need a local lab.
 
 services:
   juice-shop:
     image: bkimminich/juice-shop:latest
     container_name: lab-juice-shop
-    restart: unless-stopped
+    restart: "no"
     labels:
       - traefik.enable=true
       - traefik.http.routers.juicelab.rule=Host(`juicelab.lab.local`)
@@ -32,7 +36,7 @@ services:
   dvwa:
     image: vulnerables/web-dvwa:latest
     container_name: lab-dvwa
-    restart: unless-stopped
+    restart: "no"
     labels:
       - traefik.enable=true
       - traefik.http.routers.dvwalab.rule=Host(`dvwa.lab.local`)
@@ -49,7 +53,7 @@ services:
   php-cgi-lab:
     image: php:8.3-apache
     container_name: lab-php-cgi
-    restart: unless-stopped
+    restart: "no"
     volumes:
       - ./php-lab/index.php:/var/www/html/index.php:ro
     labels:
@@ -66,7 +70,7 @@ services:
   edge-attacker:
     image: python:3.12-slim
     container_name: edge-attacker
-    restart: unless-stopped
+    restart: "no"
     command: python /opt/attacker/attacker.py
     volumes:
       - ./attacker/attacker.py:/opt/attacker/attacker.py:ro
