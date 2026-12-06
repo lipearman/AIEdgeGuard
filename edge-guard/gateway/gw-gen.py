@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Generate ai-edge-server gateway config for the llm-server consolidation.
+
+Reads the current static/routes files and writes *.new versions that add:
+  entrypoints funnelroot10000 (:8091), tailroot8443 (:8095), tailroot8446 (:8096),
+              local8080 (:8080), pilot (:80)
+  routes      same paths as llm-server; apps still on llm-server go to the
+              relay (sanuk-traefik :9000 on 100.99.80.84) with the Host header
+              llm-server expects and X-AIEdge-Entry naming the original port.
+Every router that faces clients runs CrowdSec first.
+"""
+import json
+import sys
+
+import yaml
+
+static_in, routes_in, auth_json, out_dir = sys.argv[1:5]
+H = "ai-edge-server.tail923b9a.ts.net"
+LLM = "llm-server.tail923b9a.ts.net"
+HOST = f"Host(`{H}`)"
+
+st = yaml.safe_load(open(static_in, encoding="utf-8"))
+eps = st["entryPoints"]
+trusted = eps["funnelroot443"]["forwardedHeaders"]
+for name, addr in {
+    "funnelroot10000": ":8091",
+    "tailroot8443": ":8095",
+    "tailroot8446": ":8096",
+    "tailroot8447": ":8097",
+    "tail14000": ":8098",
+    "tail18791": ":8099",
+}.items():
+    eps[name] = {"address": addr, "forwardedHeaders": dict(trusted)}
+eps["local8080"] = {"address": ":8080"}
+# Ports that were open directly on llm-server's LAN/tailnet IP; now served
+# only here (published on all interfaces like :8080) and relayed to llm-server.
+# Value = Host header to send (None keeps the client's Host).
+LOCAL_RELAYS = {
+    "4566": None,             # floci (AWS SigV4 signs Host)
+    "8888": None,             # car-damage-api
+    "3001": None,             # LUNAR music web
+    "3300": None,             # Gitea web (ROOT_URL still http://llm-server:3300)
+    "4310": "llm-server:4310",  # softwarefactory office: OFFICE_EXTRA_HOSTS=llm-server,localhost
+    "5173": None,             # thai-id-ocr web
+    "8125": None,             # decision-gateway UI (WSL)
+    "8200": None,             # Puy API (phone STT/LLM/TTS)
+    "8400": None,             # decision-gateway API (WSL)
+    "8766": None,             # AIShop voice STT/TTS
+    "15173": None,            # Shipfox dashboard
+    "16101": None,            # Shipfox API
+    "18880": None,            # InsureAI public trial
+}
+for port in LOCAL_RELAYS:
+    eps[f"local{port}"] = {"address": f":{port}"}
+# Gitea SSH: plain TCP passthrough (no HTTP, so no CrowdSec); llm-server's
+# firewall lets only ai-edge-server reach 2322.
+eps["tcp2322"] = {"address": ":2322"}
+eps["pilot"] = {"address": ":80"}
+
+cfg = yaml.safe_load(open(routes_in, encoding="utf-8"))
+http = cfg["http"]
+r, m, s = http["routers"], http["middlewares"], http["services"]
+auth = json.load(open(auth_json, encoding="utf-8"))
+m["labs-auth"] = auth["labs-auth"]
+m["aiedge-auth"] = auth["aiedge-auth"]
+
+# llm-server's :443 root was the portal, not EdgeGuard: "same paths" wins.
+r.pop("public-root", None)
+m.pop("root-to-mission", None)
+
+
+def relay_mw(name, entry, host=LLM):
+    # Always overwrite X-AIEdge-Entry: a client-supplied value must never
+    # select another port's route set on the relay.
+    hdrs = {"X-AIEdge-Entry": entry}
+    if host:  # host=None keeps the client's Host header (AWS SigV4 signs it)
+        hdrs = {"Host": host, **hdrs}
+    m[name] = {"headers": {"customRequestHeaders": hdrs}}
+    return name
+
+
+s["llm-relay"] = {"loadBalancer": {"servers": [{"url": "http://100.99.80.84:9000"}]}}
+for name, port in {"lab-juice": "lab-juice-shop:3000", "lab-dvwa": "lab-dvwa:80", "lab-php": "lab-php-cgi:80"}.items():
+    s[name] = {"loadBalancer": {"servers": [{"url": f"http://{port}"}]}}
+
+pub = ["crowdsec", "public-clear-private-auth"]
+
+# ---- Funnel :443 -------------------------------------------------------
+m["labs-slash"] = {"redirectRegex": {"regex": "^(https?://[^/]+/labs/(php|dvwa|juice))$", "replacement": "${1}/", "permanent": False}}
+m["labs-root-redirect"] = {"redirectRegex": {"regex": "^(https?://[^/]+/labs/?)$", "replacement": f"https://{H}/labs/php/", "permanent": False}}
+for lab, svc in {"php": "lab-php", "dvwa": "lab-dvwa", "juice": "lab-juice"}.items():
+    m[f"strip-labs-{lab}"] = {"stripPrefix": {"prefixes": [f"/labs/{lab}"]}}
+    r[f"aes-labs-{lab}"] = {
+        "entryPoints": ["funnelroot443"],
+        "rule": f"{HOST} && PathPrefix(`/labs/{lab}`)",
+        "middlewares": pub + ["labs-auth", "labs-slash", f"strip-labs-{lab}"],
+        "service": svc,
+    }
+r["aes-labs-root"] = {
+    "entryPoints": ["funnelroot443"],
+    "rule": f"{HOST} && (Path(`/labs`) || Path(`/labs/`))",
+    "middlewares": pub + ["labs-auth", "labs-root-redirect"],
+    "service": "lab-php",
+}
+r["relay-443-suno"] = {
+    "entryPoints": ["funnelroot443"],
+    "rule": f"{HOST} && (Path(`/suno/api`) || PathPrefix(`/suno/api/`))",
+    "priority": 1000,
+    "middlewares": pub + [relay_mw("relay-443-suno-headers", "443-suno")],
+    "service": "llm-relay",
+}
+r["relay-443"] = {
+    "entryPoints": ["funnelroot443"],
+    "rule": f"{HOST} && PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-443-headers", "")],
+    "service": "llm-relay",
+}
+
+# ---- Funnel :10000 -----------------------------------------------------
+r["relay-10000"] = {
+    "entryPoints": ["funnelroot10000"],
+    "rule": f"{HOST} && PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-10000-headers", "10000")],
+    "service": "llm-relay",
+}
+
+# ---- tailnet :8443 (EdgeGuard paths are served here, rest relayed) -------
+r["tail8443-edgeguard"] = {
+    "entryPoints": ["tailroot8443"],
+    "rule": f"{HOST} && (Path(`/AIEdgeGuard`) || PathPrefix(`/AIEdgeGuard/`))",
+    "middlewares": pub + ["strip-aiedge"],
+    "service": "restored-edgeguard",
+}
+m["strip-aiedge-lower"] = {"stripPrefix": {"prefixes": ["/aiedge"]}}
+r["tail8443-aiedge"] = {
+    "entryPoints": ["tailroot8443"],
+    "rule": f"{HOST} && (Path(`/aiedge`) || PathPrefix(`/aiedge/`))",
+    "middlewares": pub + ["aiedge-auth", "strip-aiedge-lower"],
+    "service": "restored-edgeguard",
+}
+r["relay-8443"] = {
+    "entryPoints": ["tailroot8443"],
+    "rule": f"{HOST} && PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-8443-headers", "8443")],
+    "service": "llm-relay",
+}
+
+# ---- tailnet :8446 (LiveKit signalling) ---------------------------------
+r["relay-8446"] = {
+    "entryPoints": ["tailroot8446"],
+    "rule": f"{HOST} && PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-8446-headers", "8446")],
+    "service": "llm-relay",
+}
+
+# ---- tailnet :8447 (AI Call Center) --------------------------------------
+r["relay-8447"] = {
+    "entryPoints": ["tailroot8447"],
+    "rule": f"{HOST} && PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-8447-headers", "8447")],
+    "service": "llm-relay",
+}
+
+# ---- tailnet http :14000 (AI Helpdesk; was http://llm-server:14000) -------
+r["relay-14000"] = {
+    "entryPoints": ["tail14000"],
+    "rule": "PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-14000-headers", "14000", "llm-server")],
+    "service": "llm-relay",
+}
+
+# ---- local :8080 (LAN / tailnet, same shape as llm-server:8080) ---------
+# http://ai-edge-server:8080 -> what http://llm-server:8080 served (CVAT,
+# /analytics, apps); any other host -> what the FQDN/IP hosts served
+# (agents-office catch-all + path apps).
+r["local8080-short"] = {
+    "entryPoints": ["local8080"],
+    "rule": "Host(`ai-edge-server`) && PathPrefix(`/`)",
+    "priority": 2,
+    "middlewares": pub + [relay_mw("relay-8080-short-headers", "8080", "llm-server")],
+    "service": "llm-relay",
+}
+r["local8080-other"] = {
+    "entryPoints": ["local8080"],
+    "rule": "PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-8080-headers", "8080")],
+    "service": "llm-relay",
+}
+# llm-server's Docker Traefik served /AIEdgeGuard and /aiedge on :8080 for the
+# FQDN/IP hosts (not the short name). The old EdgeGuard API there is retired
+# (2026-12-07), so these paths go to the live API here, same middlewares as :8443.
+r["local8080-edgeguard"] = {
+    "entryPoints": ["local8080"],
+    "rule": "!Host(`ai-edge-server`) && (Path(`/AIEdgeGuard`) || PathPrefix(`/AIEdgeGuard/`))",
+    "priority": 1000,
+    "middlewares": pub + ["strip-aiedge"],
+    "service": "restored-edgeguard",
+}
+r["local8080-aiedge"] = {
+    "entryPoints": ["local8080"],
+    "rule": "!Host(`ai-edge-server`) && (Path(`/aiedge`) || PathPrefix(`/aiedge/`))",
+    "priority": 1000,
+    "middlewares": pub + ["aiedge-auth", "strip-aiedge-lower"],
+    "service": "restored-edgeguard",
+}
+
+# ---- pilot :80 (Attack Lab virtual hosts, docker-internal only) ----------
+for host, svc in {"juicelab.lab.local": "lab-juice", "dvwa.lab.local": "lab-dvwa", "php.lab.local": "lab-php"}.items():
+    r[f"pilot-{svc}"] = {
+        "entryPoints": ["pilot"],
+        "rule": f"Host(`{host}`)",
+        "middlewares": ["crowdsec"],
+        "service": svc,
+    }
+
+# ---- apps moved to ai-edge-server (cutover 2026-12-06) -------------------
+# Same paths as llm-server. The public host is view-only inside AiTradingHunter
+# (AITH_VIEW_ONLY_HOSTS); LAN :8080 keeps owner control, as on llm-server.
+apps = {
+    "aith": ("/AiTradingHunter", "http://aitradinghunter:8800"),
+    "metatrader": ("/MetaTreader", "http://hunting-web:8600"),
+}
+for name, (prefix, url) in apps.items():
+    s[f"aes-{name}"] = {"loadBalancer": {"servers": [{"url": url}]}}
+    m[f"{name}-slash"] = {"redirectRegex": {
+        "regex": f"^(https?)://([^/]+){prefix}$", "replacement": f"${{1}}://${{2}}{prefix}/", "permanent": False}}
+    m[f"{name}-strip"] = {"stripPrefix": {"prefixes": [prefix]}}
+    r[f"aes-{name}"] = {
+        "entryPoints": ["funnelroot443"],
+        "rule": f"{HOST} && PathPrefix(`{prefix}`)",
+        "priority": 1000,
+        "middlewares": pub + [f"{name}-slash", f"{name}-strip"],
+        "service": f"aes-{name}",
+    }
+    r[f"local8080-{name}"] = {
+        "entryPoints": ["local8080"],
+        "rule": f"PathPrefix(`{prefix}`)",
+        "priority": 1000,
+        "middlewares": pub + [f"{name}-slash", f"{name}-strip"],
+        "service": f"aes-{name}",
+    }
+
+# ---- API apps moved from llm-server (2026-12-07) --------------------------
+# Same router set as sanuk-traefik routes.yml had for them (Funnel :443):
+#   /app        -> redirect /app/docs
+#   /app/       -> redirect /app.html (static page, still on the llm-server portal)
+#   /app/docs*  -> replacePathRegex (kept exactly, quirks included)
+#   /app/*      -> strip /app
+# /app.html must keep reaching the portal relay, so the proxy rule is
+# Path(/app) || PathPrefix(/app/), never a bare PathPrefix(/app).
+api_apps = {
+    "claimplus": ("http://claimplus-api:3101", "^/claimplus/docs(?:/(.*))?$"),
+    "sarentour": ("http://sarentour-api:8000", "^/sarentour/docs(.*)$"),
+}
+for app, (url, docs_re) in api_apps.items():
+    s[f"aes-{app}"] = {"loadBalancer": {"servers": [{"url": url}]}}
+    m[f"aes-{app}-to-docs"] = {"redirectRegex": {"regex": f"^https?://[^/]+/{app}$", "replacement": f"/{app}/docs"}}
+    m[f"aes-{app}-to-html"] = {"redirectRegex": {"regex": f"^https?://[^/]+/{app}/$", "replacement": f"/{app}.html"}}
+    m[f"aes-{app}-docs-rw"] = {"replacePathRegex": {"regex": docs_re, "replacement": "/${1}"}}
+    m[f"aes-{app}-strip"] = {"stripPrefix": {"prefixes": [f"/{app}"]}}
+    for suffix, rule, prio, mws in (
+        ("entry", f"Path(`/{app}`)", 1100, [f"aes-{app}-to-docs"]),
+        ("slash", f"Path(`/{app}/`)", 1100, [f"aes-{app}-to-html"]),
+        ("docs", f"PathPrefix(`/{app}/docs`)", 1050, [f"aes-{app}-docs-rw"]),
+        ("proxy", f"PathPrefix(`/{app}/`)", 1000, [f"aes-{app}-strip"]),
+    ):
+        r[f"aes-{app}-{suffix}"] = {
+            "entryPoints": ["funnelroot443"],
+            "rule": f"{HOST} && {rule}",
+            "priority": prio,
+            "middlewares": pub + mws,
+            "service": f"aes-{app}",
+        }
+
+# ---- tailnet http :18791 (agent-os; was http://llm-server:18791) ----------
+s["aes-agent-os"] = {"loadBalancer": {"servers": [{"url": "http://agent-os-gateway:18791"}]}}
+r["aes-agent-os"] = {
+    "entryPoints": ["tail18791"],
+    "rule": "PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub,
+    "service": "aes-agent-os",
+}
+
+# ---- local relay ports (apps that stay on llm-server; see LOCAL_RELAYS) ---
+# Were reachable directly on llm-server's LAN/tailnet IP; now only through this
+# gateway (published on all interfaces like :8080), relayed with Host kept.
+# Binary-upload APIs (S3 objects, images, audio): the AppSec WAF scores raw
+# binary bodies as anomalies and blocks them, so these ports use a copy of the
+# CrowdSec middleware with AppSec off. IP reputation / bans still apply.
+BINARY_APIS = {"4566", "8888", "8200", "8766"}
+import copy
+m["crowdsec-no-appsec"] = copy.deepcopy(m["crowdsec"])
+for _cfg in m["crowdsec-no-appsec"]["plugin"].values():
+    _cfg["crowdsecAppsecEnabled"] = False
+pub_binary = ["crowdsec-no-appsec", "public-clear-private-auth"]
+for port, host in LOCAL_RELAYS.items():
+    r[f"relay-{port}"] = {
+        "entryPoints": [f"local{port}"],
+        "rule": "PathPrefix(`/`)",
+        "priority": 1,
+        "middlewares": (pub_binary if port in BINARY_APIS else pub) + [relay_mw(f"relay-{port}-headers", port, host)],
+        "service": "llm-relay",
+    }
+cfg["tcp"] = {
+    "routers": {"gitea-ssh-2322": {"entryPoints": ["tcp2322"], "rule": "HostSNI(`*`)", "service": "gitea-ssh-2322"}},
+    "services": {"gitea-ssh-2322": {"loadBalancer": {"servers": [{"address": "100.99.80.84:2322"}]}}},
+}
+
+# ---- rate limiting (roadmap: Rate limiting) --------------------------------
+# 1. Baseline: every public HTTP router gets a per-client-IP Traefik rateLimit
+#    before CrowdSec (cheap, in memory; floods never reach LAPI/AppSec).
+#    Trusted-XFF entrypoints (Funnel / tailscale serve arrive from docker-proxy
+#    172.30.42.1) key on the rightmost X-Forwarded-For entry, which Tailscale
+#    writes; local entrypoints key on the TCP peer (Traefik strips client XFF
+#    there). Private login entrypoints (8445, 8094) are left alone: the client
+#    IP is not visible there, so one bucket would cover every user.
+# 2. Per-IP throttle: the EdgeGuard `rate_limit` action writes a Redis key with
+#    a TTL; aiedge-throttle (edge-guard/throttle) answers forwardAuth with 429
+#    for throttled IPs over their rate. Reached via a failover service whose
+#    fallback is ping@internal (200), so a dead throttle container fails OPEN.
+RL_WEB = {"average": 50, "period": "1s", "burst": 200}
+RL_BULK = {"average": 200, "period": "1s", "burst": 400}  # binary APIs (S3, uploads)
+m["gw-ratelimit-xff"] = {"rateLimit": {**RL_WEB, "sourceCriterion": {"ipStrategy": {"depth": 1}}}}
+m["gw-ratelimit-direct"] = {"rateLimit": dict(RL_WEB)}
+m["gw-ratelimit-direct-bulk"] = {"rateLimit": dict(RL_BULK)}
+st["ping"] = {"manualRouting": True}
+eps["throttleauth"] = {"address": "127.0.0.1:8100", "forwardedHeaders": {"trustedIPs": ["127.0.0.1/32"]}}
+m["edge-throttle"] = {"forwardAuth": {"address": "http://127.0.0.1:8100/check", "trustForwardHeader": True, "maxResponseBodySize": 4096}}
+s["throttle-svc"] = {"loadBalancer": {
+    "servers": [{"url": "http://aiedge-throttle:8080"}],
+    "healthCheck": {"path": "/healthz", "interval": "2s", "timeout": "1s"},
+}}
+s["throttle-failover"] = {"failover": {"service": "throttle-svc", "fallback": "ping@internal"}}
+r["aes-throttle-auth"] = {
+    "entryPoints": ["throttleauth"],
+    "rule": "PathPrefix(`/`)",
+    "service": "throttle-failover",
+    "observability": {"accessLogs": False},
+}
+XFF_EPS = {n for n, e in eps.items() if e.get("forwardedHeaders") and n != "throttleauth"}
+DIRECT_EPS = {"local8080", "pilot"} | {f"local{p}" for p in LOCAL_RELAYS}
+CROWDSEC = ("crowdsec", "crowdsec-no-appsec")
+OURS = {"edge-throttle", "gw-ratelimit-xff", "gw-ratelimit-direct", "gw-ratelimit-direct-bulk"}
+limited = skipped = 0
+for name, rt in r.items():
+    # The input is the live config (already generated once): start clean.
+    mws = [x for x in (rt.get("middlewares") or []) if x not in OURS]
+    if "middlewares" in rt:
+        rt["middlewares"] = mws
+    hit = [i for i, x in enumerate(mws) if x in CROWDSEC]
+    ep = set(rt.get("entryPoints") or [])
+    if not hit or not ep:
+        continue
+    if ep <= XFF_EPS:
+        rl = "gw-ratelimit-xff"
+    elif ep <= DIRECT_EPS:
+        rl = "gw-ratelimit-direct-bulk" if mws[hit[0]] == "crowdsec-no-appsec" else "gw-ratelimit-direct"
+    else:
+        skipped += 1
+        continue
+    i = hit[0]
+    rt["middlewares"] = [rl] + mws[: i + 1] + ["edge-throttle"] + mws[i + 1:]
+    limited += 1
+print(f"rate limit: {limited} routers limited, {skipped} private routers left alone")
+
+dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
+open(f"{out_dir}/traefik.yaml.new", "w", encoding="utf-8").write(dump(st))
+open(f"{out_dir}/routes.yaml.new", "w", encoding="utf-8").write(dump(cfg))
+print("entrypoints:", ", ".join(eps))
+print("routers:", len(r), "middlewares:", len(m), "services:", len(s))

@@ -1,0 +1,298 @@
+# AIEdgeGuard relay — llm-server side of the gateway consolidation.
+#
+# ai-edge-server's gateway (Traefik + CrowdSec + EdgeGuard) is the only
+# entrance. It forwards requests for apps that stay on llm-server to this
+# native Traefik (:9000) and marks which original Tailscale port they came in
+# on with X-AIEdge-Entry. Requests without the header follow the existing
+# :443 routes in routes.yml / aicallcenter.yml (the old :443 root).
+#
+# Only ai-edge-server (100.69.7.7) and this host may use these routers; the
+# native process sees real source IPs, so ipAllowList is effective here.
+http:
+  routers:
+    aiedge-relay-10000-paths:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `10000`) && (PathPrefix(`/app`) || PathPrefix(`/demo`) || PathPrefix(`/desk`) || PathPrefix(`/files`) || PathPrefix(`/login`) || PathPrefix(`/method`) || PathPrefix(`/assets`) || PathPrefix(`/api/v2`) || PathPrefix(`/erpnext`) || PathPrefix(`/socket.io`) || PathPrefix(`/forgemind`) || PathPrefix(`/api/method`) || PathPrefix(`/favicon.ico`) || PathPrefix(`/api/resource`) || PathPrefix(`/website_script.js`))
+      priority: 20000
+      middlewares:
+      - aiedge-only
+      service: aiedge-docker-web
+    aiedge-relay-10000-root:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `10000`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-docker-root10000
+    aiedge-relay-8443-demo:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8443`) && PathPrefix(`/demo`)
+      priority: 20000
+      middlewares:
+      - aiedge-only
+      service: aiedge-docker-web
+    aiedge-relay-8443-root:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8443`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-docker-root8443
+    aiedge-relay-8446:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8446`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-livekit
+    aiedge-relay-8080:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8080`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-docker-web
+    aiedge-relay-8447:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8447`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-callcenter
+    # Funnel :443 /suno/api was a Tailscale mount onto 127.0.0.1:8011/api
+    # (not the sanuk suno-proxy, which strips /suno/api entirely).
+    aiedge-relay-443-suno:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `443-suno`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      - aiedge-suno-api-path
+      service: aiedge-suno
+    # Tailnet http://<host>:14000 = AI Helpdesk (Next.js built for the root path).
+    aiedge-relay-14000:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `14000`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-helpdesk
+    # http://ai-edge-server:4566 = floci (AWS emulator) and :8888 = car-damage-api.
+    # Both stay on llm-server (docker socket / GPU); the Host header is passed
+    # through unchanged (AWS SigV4 signs it).
+    aiedge-relay-4566:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `4566`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-floci
+    aiedge-relay-8888:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8888`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-cardamage
+    # http://ai-edge-server:3001 = LUNAR music web (suno_local_web)
+    aiedge-relay-3001:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `3001`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-3001
+    # http://ai-edge-server:3300 = Gitea web (softwarefactory)
+    aiedge-relay-3300:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `3300`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-3300
+    # http://ai-edge-server:4310 = softwarefactory office
+    aiedge-relay-4310:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `4310`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-4310
+    # http://ai-edge-server:5173 = thai-id-ocr web
+    aiedge-relay-5173:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `5173`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-5173
+    # http://ai-edge-server:8125 = decision-gateway UI (WSL portproxy)
+    aiedge-relay-8125:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8125`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-8125
+    # http://ai-edge-server:8200 = Puy API (phone STT/LLM/TTS)
+    aiedge-relay-8200:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8200`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-8200
+    # http://ai-edge-server:8400 = decision-gateway API (WSL portproxy)
+    aiedge-relay-8400:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8400`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-8400
+    # http://ai-edge-server:8766 = AIShop voice STT/TTS
+    aiedge-relay-8766:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8766`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-8766
+    # http://ai-edge-server:15173 = Shipfox dashboard
+    aiedge-relay-15173:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `15173`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-15173
+    # http://ai-edge-server:16101 = Shipfox API
+    aiedge-relay-16101:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `16101`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-16101
+    # http://ai-edge-server:18880 = InsureAI public trial (caddy :8080)
+    aiedge-relay-18880:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `18880`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-18880
+  middlewares:
+    aiedge-suno-api-path:
+      replacePathRegex:
+        regex: ^/suno/api(/.*)?$
+        replacement: /api$1
+    aiedge-only:
+      ipAllowList:
+        sourceRange:
+        - 100.69.7.7/32
+        - 127.0.0.1/32
+        - ::1/128
+  services:
+    aiedge-docker-web:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8080
+    aiedge-docker-root10000:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:18081
+    aiedge-docker-root8443:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:18083
+    aiedge-livekit:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:7880
+    aiedge-callcenter:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8000
+    aiedge-helpdesk:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:14000
+    aiedge-suno:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8011
+    aiedge-floci:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:4566
+    aiedge-cardamage:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8888
+    aiedge-port-3001:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:3001
+    aiedge-port-3300:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:3300
+    aiedge-port-4310:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:4310
+    aiedge-port-5173:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:5173
+    aiedge-port-8125:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8125
+    aiedge-port-8200:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8200
+    aiedge-port-8400:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8400
+    aiedge-port-8766:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:8766
+    aiedge-port-15173:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:15173
+    aiedge-port-16101:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:16101
+    aiedge-port-18880:
+      loadBalancer:
+        servers:
+        - url: http://127.0.0.1:18880
