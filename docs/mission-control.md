@@ -52,6 +52,19 @@ Animation starts playing automatically on every fresh open/reload, per the userâ
 
 ## Installed services and reproducibility
 
+> **Moved 2026-12-07.** The Wazuh manager and the Suricata sensor now run on
+> ai-edge-server: manager container `aiedge-wazuh-manager` (agents enroll and
+> report to `100.69.7.7` over Tailscale TCP 1514/1515), Suricata container
+> `aiedge-suricata` watching the gateway bridges, `tailscale0` and the uplink,
+> and the bridge as systemd `aiedge-sensor-bridge` (`tools/sensors/export_sensors.py`
+> configured through `EDGEGUARD_*` environment variables). The llm-server
+> manager (`wazuh/docker-compose.yml`) is retired behind the
+> `legacy-llm-server` profile; the WSL Suricata and bridge services are
+> disabled, while the WSL and Windows Wazuh agents stay and report to
+> ai-edge-server. The commands below describe the original llm-server setup;
+> on ai-edge-server check agents with
+> `docker exec aiedge-wazuh-manager /var/ossec/bin/agent_control -l`.
+
 ```powershell
 # Sensor setup in Ubuntu (root is limited to that WSL distro)
 wsl -d Ubuntu -u root -- bash /mnt/d/GitHub/AIEdgeGuard/tools/sensors/setup-wsl.sh

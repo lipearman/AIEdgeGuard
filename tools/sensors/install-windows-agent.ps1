@@ -1,5 +1,5 @@
 #Requires -RunAsAdministrator
-param([string]$Manager = '100.99.80.84')
+param([string]$Manager = '100.69.7.7')  # ai-edge-server (Wazuh manager moved 2026-12-07)
 $ErrorActionPreference = 'Stop'
 $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $resultPath = Join-Path $taskRoot '.artifacts/windows-agent-result.json'

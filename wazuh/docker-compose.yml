@@ -8,13 +8,20 @@
 # wazuh-indexer + dashboard ตาม single-node compose ใน wazuh-docker repo
 #
 # API: http://127.0.0.1:55000 (default wazuh/wazuh — เปลี่ยนรหัสหลัง deploy!)
+#
+# RETIRED on llm-server (2026-12-07): the live manager is now the container
+# aiedge-wazuh-manager on ai-edge-server, with this manager's data and agent
+# keys. Two managers holding the same keys would fight over the agents, so
+# this one is behind the "legacy-llm-server" profile and never restarts:
+# a plain `docker compose up` here starts nothing.
 
 services:
   wazuh-manager:
+    profiles: ["legacy-llm-server"]
     image: wazuh/wazuh-manager:4.14.5
     container_name: edgeguard-wazuh-manager
     hostname: wazuh.manager
-    restart: unless-stopped
+    restart: "no"
     ports:
       - "0.0.0.0:1514:1514/tcp"     # agent events (Windows agent เรียกเข้า)
       - "0.0.0.0:1515:1515/tcp"     # enrollment

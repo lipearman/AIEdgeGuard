@@ -5,7 +5,7 @@ test "$(id -u)" = 0
 mkdir -p "$TASK_ROOT/sensor-data" /var/lib/edgeguard /opt/edgeguard-edr-test
 if ! dpkg-query -W wazuh-agent >/dev/null 2>&1; then
   curl -fsSL https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.5-1_amd64.deb -o /var/lib/edgeguard/wazuh-agent.deb
-  WAZUH_MANAGER=100.99.80.84 WAZUH_REGISTRATION_SERVER=100.99.80.84 WAZUH_AGENT_NAME=llm-server-wsl dpkg -i /var/lib/edgeguard/wazuh-agent.deb
+  WAZUH_MANAGER=100.69.7.7 WAZUH_REGISTRATION_SERVER=100.69.7.7 WAZUH_AGENT_NAME=llm-server-wsl dpkg -i /var/lib/edgeguard/wazuh-agent.deb
 fi
 cp -n /etc/suricata/suricata.yaml /etc/suricata/suricata.yaml.pre-edgeguard || true
 suricata-update --no-test --no-reload
