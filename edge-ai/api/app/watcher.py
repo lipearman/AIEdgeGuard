@@ -45,9 +45,9 @@ def _normalize(alert: dict) -> dict:
     kind = str(alert.get("kind") or "unknown")
     severity = "high" if kind in ("waf", "ban") else "medium"
     reason = str(alert.get("message") or alert.get("scenario") or "")
-    alert_id = (
-        f"c-{alert.get('id')}"  # LAPI ids are ints; prefix avoids clashing with EVT-*
-    )
+    # LAPI ids are per-instance ints; the prefix avoids clashing with EVT-* and
+    # with alerts of another CrowdSec instance restored into the same database.
+    alert_id = f"{settings.crowdsec_alert_prefix}{alert.get('id')}"
     return {
         "alert_id": alert_id,
         "source": "crowdsec",

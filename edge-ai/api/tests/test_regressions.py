@@ -19,6 +19,17 @@ from app.agents import decider, decision, defense
 from app.integrations import db
 
 
+class WatcherAlertIdTests(unittest.TestCase):
+    alert = {"id": 1, "kind": "waf", "source": {"ip": "203.0.113.5"}}
+
+    def test_default_prefix_keeps_existing_ids(self):
+        self.assertEqual(watcher._normalize(self.alert)["alert_id"], "c-1")
+
+    def test_instance_prefix_avoids_restored_id_collision(self):
+        with patch.object(watcher.settings, "crowdsec_alert_prefix", "c-aes-"):
+            self.assertEqual(watcher._normalize(self.alert)["alert_id"], "c-aes-1")
+
+
 class PolicyTests(unittest.TestCase):
     def evaluate(self, **changes):
         args = {

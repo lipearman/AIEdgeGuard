@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     ingest_enabled: bool = True       # watcher: poll LAPI for new alerts
     analyze_enabled: bool = True      # worker: run Analysis Agent per new alert
     poll_interval_seconds: int = 30
+    # Incident id prefix for LAPI alerts. LAPI ids restart at 1 on a fresh
+    # CrowdSec, so a deployment restored from another instance's database must
+    # use its own prefix or the UNIQUE alert_id dedupe drops its new alerts.
+    crowdsec_alert_prefix: str = "c-"
 
     # --- Detection / Decision / Defense (Phases 5-7) ---
     detection_enabled: bool = True    # cluster incidents into campaigns
