@@ -1,7 +1,16 @@
 #!/usr/bin/env python3
-"""WSL sensor bridge: copy only Suricata alerts and write liveness evidence.
+"""Sensor bridge: copy only Suricata alerts and write liveness evidence.
 
 Run by systemd as root. Never sends commands to the defense executor.
+
+Defaults match the original llm-server WSL sensor (native Suricata on eth0,
+manager container edgeguard-wazuh-manager). Other hosts set:
+  EDGEGUARD_SURICATA_EVE        path of Suricata's eve.json
+  EDGEGUARD_SURICATA_CONTAINER  Suricata runs in this Docker container
+                                (liveness = container running), else systemd
+  EDGEGUARD_SENSOR_INTERFACE    interface label shown on the dashboard
+  EDGEGUARD_SENSOR_HOST         host label shown on the dashboard
+  EDGEGUARD_WAZUH_CONTAINER     Wazuh manager container name
 """
 
 import datetime
@@ -14,7 +23,11 @@ from pathlib import Path
 
 destination = Path(sys.argv[1])
 destination.mkdir(parents=True, exist_ok=True)
-source = Path("/var/log/suricata/eve.json")
+source = Path(os.environ.get("EDGEGUARD_SURICATA_EVE", "/var/log/suricata/eve.json"))
+suricata_container = os.environ.get("EDGEGUARD_SURICATA_CONTAINER", "")
+interface = os.environ.get("EDGEGUARD_SENSOR_INTERFACE", "eth0")
+sensor_host = os.environ.get("EDGEGUARD_SENSOR_HOST", "WSL")
+wazuh_container = os.environ.get("EDGEGUARD_WAZUH_CONTAINER", "edgeguard-wazuh-manager")
 checkpoint = Path("/var/lib/edgeguard/sensor-offset.json")
 checkpoint.parent.mkdir(parents=True, exist_ok=True)
 try:
@@ -62,7 +75,7 @@ while True:
             [
                 "docker",
                 "exec",
-                "edgeguard-wazuh-manager",
+                wazuh_container,
                 "/var/ossec/bin/agent_control",
                 "-l",
                 "-j",
@@ -74,15 +87,24 @@ while True:
                 for a in json.loads(result.stdout).get("data", [])
                 if a.get("id") != "000" and a.get("status") == "Active"
             ]
-        active = (
-            command(["systemctl", "is-active", "suricata"]).stdout.strip() == "active"
-        )
+        if suricata_container:
+            active = (
+                command(
+                    ["docker", "inspect", "-f", "{{.State.Running}}", suricata_container]
+                ).stdout.strip()
+                == "true"
+            )
+        else:
+            active = (
+                command(["systemctl", "is-active", "suricata"]).stdout.strip()
+                == "active"
+            )
         payload = {
             "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
             "network_ids": {
                 "online": active,
-                "detail": f"Suricata · WSL eth0 · {packets:,} packets",
-                "interface": "eth0",
+                "detail": f"Suricata · {sensor_host} {interface} · {packets:,} packets",
+                "interface": interface,
                 "packets": packets,
                 "mode": "passive IDS",
             },

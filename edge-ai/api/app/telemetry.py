@@ -172,7 +172,10 @@ async def visibility() -> dict:
             "evidence": data,
             "heartbeat": heartbeat.get("timestamp"),
         }
+    interface = (heartbeat.get("network_ids") or {}).get("interface")
     return {
         "layers": layers,
-        "scope": "Network capture is limited to the configured WSL interface; no full Windows/LAN packet mirroring is implied.",
+        "scope": "Network capture is limited to the sensor's configured interfaces"
+        + (f" ({interface})" if interface else "")
+        + "; no full LAN packet mirroring is implied.",
     }
