@@ -45,6 +45,7 @@ def run():
                         "/learning/stats",
                         "/dashboard/summary",
                         "/evaluation/status",
+                        "/intelligence/",
                     ]
                 ):
                     request.fulfill(status=503, json={"detail": "Metrics unavailable"})
@@ -146,6 +147,40 @@ def run():
                         "state": "collecting",
                         "latest_tick": "2026-11-21T10:01:00Z",
                     }
+                elif path.startswith("/api/v1/intelligence/vulnerabilities?"):
+                    assert "page_size=6" in path
+                    data = {
+                        "items": [
+                            {
+                                "cve": "CVE-2026-0001",
+                                "vendor": "Fixture <b>Vendor</b>",
+                                "product": "Gateway",
+                                "title": "<img src=x onerror=window.injected=1> RCE",
+                                "date_added": "2026-11-20",
+                                "due_date": "2026-12-01",
+                                "ransomware": "Known",
+                            },
+                            {
+                                "cve": "CVE-2026-0002",
+                                "vendor": "Fixture",
+                                "product": "Mail",
+                                "title": "Synthetic auth bypass",
+                                "date_added": "2026-11-19",
+                                "due_date": "2099-01-01",
+                                "ransomware": "Unknown",
+                            },
+                        ],
+                        "total": 2,
+                        "page": 1,
+                        "pages": 1,
+                    }
+                elif path == "/api/v1/intelligence/status":
+                    data = {
+                        "state": "current",
+                        "record_count": 1814,
+                        "version": "2026.12.04",
+                        "last_success": "2026-12-05T06:00:00Z",
+                    }
                 elif path == "/api/v1/visibility":
                     data = {
                         "layers": {
@@ -172,6 +207,14 @@ def run():
                         "techniques_total": 5,
                         "new_alerts": 4,
                     }
+                elif path == "/api/v1/auth/verify":
+                    if request.request.headers.get("x-operation-key") != "browser-test-key":
+                        request.fulfill(
+                            status=403,
+                            json={"detail": "invalid or missing operation key"},
+                        )
+                        return
+                    data = {"authenticated": True, "gate": True}
                 else:
                     request.fulfill(status=404)
                     return
@@ -197,6 +240,24 @@ def run():
                 == prefix + "/dashboard"
             )
             assert page.locator("#attack").is_disabled()
+            cve = page.locator("#cveList .cve-item")
+            assert cve.count() == 2
+            assert cve.first.locator(".cve-id").inner_text() == "CVE-2026-0001"
+            assert "RANSOMWARE" in cve.first.inner_text()
+            assert "เลยกำหนด 2026-12-01" in cve.first.inner_text()
+            assert "Due 2099-01-01" in cve.nth(1).inner_text()
+            assert "RANSOMWARE" not in cve.nth(1).inner_text()
+            assert page.locator("#cveList img, #cveList b").count() == 0
+            assert (
+                cve.first.get_attribute("href")
+                == prefix + "/dashboard?cve=CVE-2026-0001#intelligence"
+            )
+            assert page.locator("#cveFeedState").inner_text() == "CURRENT"
+            assert "1,814 รายการ · v2026.12.04 · ซิงก์ 2026-12-05 06:00 UTC" == page.locator("#cveFeedInfo").inner_text()
+            assert (
+                page.locator("#cveLink").get_attribute("href")
+                == prefix + "/dashboard#intelligence"
+            )
             assert page.locator("#feed img").count() == 0
             assert page.evaluate("window.injected") is None
             assert (
@@ -295,9 +356,22 @@ def run():
             for field in ["opsCollector", "opsHttp", "opsUnanalyzed", "opsPending"]:
                 assert page.locator("#" + field).inner_text() == "ไม่ทราบ"
             assert page.locator("#opsTick").inner_text() == ""
+            assert "อ่านข่าว CVE ไม่ได้" in page.locator("#cveList").inner_text()
+            assert page.locator("#cveFeedState").inner_text() == "UNAVAILABLE"
             state["fail_metrics"] = False
             state.update(offline=False, attack=True)
             page.locator("#refresh").click()
+            page.wait_for_function("!document.querySelector('#attack').disabled")
+            # Read-only: the lab action asks for a login and sends nothing.
+            page.locator("#attack").click()
+            page.wait_for_selector(".auth-dialog[open]")
+            assert state["runs"] == 0
+            page.locator(".auth-field input").fill("browser-test-key")
+            with page.expect_navigation():
+                page.locator(".auth-submit").click()
+            page.wait_for_function(
+                "document.documentElement.dataset.auth==='operator'"
+            )
             page.wait_for_function("!document.querySelector('#attack').disabled")
             page.on(
                 "dialog",

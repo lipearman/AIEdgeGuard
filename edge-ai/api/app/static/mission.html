@@ -6,7 +6,9 @@
     <meta name="theme-color" content="#030a12" />
     <title>LACD — Mission Control</title>
     <link rel="stylesheet" href="static/fonts/mission-fonts.css" />
-    <link rel="stylesheet" href="static/mission.css?v=executive-report" />
+    <link rel="stylesheet" href="static/mission.css?v=20261206-cve" />
+    <link rel="stylesheet" href="static/auth.css?v=20261206" />
+    <script src="static/auth.js?v=20261206"></script>
     <link
       rel="preload"
       href="static/media/mission-shield-world.png"
@@ -14,7 +16,7 @@
     />
     <script src="static/vendor/three.min.js" defer></script>
     <script src="static/mission-scene.js?v=20261112-autoplay" defer></script>
-    <script src="static/mission.js?v=executive-report" defer></script>
+    <script src="static/mission.js?v=20261206-cve" defer></script>
   </head>
   <body>
     <svg
@@ -328,6 +330,25 @@
             ></a>
           </section>
         </div>
+        <section id="cvePanel" class="panel cve-panel" aria-labelledby="cveTitle">
+          <header class="panel-heading">
+            <div>
+              <h2 id="cveTitle">CVE NEWS · CISA KEV</h2>
+              <p id="cveFeedInfo">ช่องโหว่ที่ถูกโจมตีจริง เพิ่มล่าสุด</p>
+            </div>
+            <span id="cveFeedState" class="cve-state">—</span>
+          </header>
+          <div id="cveList" class="cve-list" aria-live="polite">
+            <p class="empty">กำลังโหลดข่าว CVE…</p>
+          </div>
+          <p class="cve-scope">
+            KEV = ถูกใช้โจมตีจริงตามรายงาน CISA ไม่ได้ยืนยันว่าระบบเราได้รับผลกระทบ
+            · Due = กำหนดแก้ของหน่วยงานรัฐสหรัฐฯ
+          </p>
+          <a id="cveLink" class="panel-link" href="dashboard"
+            >เปิด Threat Intelligence <svg><use href="#i-arrow" /></svg
+          ></a>
+        </section>
       </div>
       <div class="right-column">
         <section

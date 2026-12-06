@@ -116,6 +116,7 @@ def run():
                     elif path.endswith("/vulnerabilities"):
                         number = int(q.get("page", ["1"])[0])
                         search = q.get("q", [""])[0]
+                        state.setdefault("searches", []).append(search)
                         data = {
                             "items": []
                             if search == "none"
@@ -328,8 +329,20 @@ def run():
                 page.screenshot(
                     path=str(OUT / f"investigation-policy-{width}.png"), full_page=False
                 )
-            assert not errors, errors
             page.keyboard.press("Escape")
+            # Mission Control CVE news deep-links into a prefilled catalog search.
+            page.goto(
+                "http://demo.test" + prefix + "/dashboard?cve=cve-2024-4577#intelligence"
+            )
+            page.wait_for_selector(".intel-entry")
+            assert page.locator("#intelSearch").input_value() == "CVE-2024-4577"
+            assert state["searches"][-1] == "CVE-2024-4577"
+            page.goto(
+                "http://demo.test" + prefix + "/dashboard?cve=<script>#intelligence"
+            )
+            page.wait_for_selector(".intel-entry")
+            assert page.locator("#intelSearch").input_value() == ""
+            assert not errors, errors
             page.close()
         browser.close()
     print(

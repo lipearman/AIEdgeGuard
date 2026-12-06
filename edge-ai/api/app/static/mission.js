@@ -355,6 +355,62 @@ function renderOpsCollector(status) {
   byId("opsTick").textContent = latest ? `ตรวจล่าสุด ${latest}` : "";
 }
 
+function renderCveNews(data) {
+  const rows = (data?.items || []).slice(0, 6);
+  if (!rows.length) {
+    empty("cveList", "ยังไม่มีข้อมูล CISA KEV · รอซิงก์รอบถัดไป");
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  byId("cveList").replaceChildren(
+    ...rows.map((row) => {
+      const item = el("a", "cve-item");
+      item.href =
+        prefix +
+        "/dashboard?cve=" +
+        encodeURIComponent(row.cve || "") +
+        "#intelligence";
+      const head = el("div", "cve-head");
+      head.append(el("strong", "cve-id", row.cve || "CVE"));
+      if (String(row.ransomware || "").toLowerCase() === "known")
+        head.append(el("span", "cve-flag ransomware", "RANSOMWARE"));
+      if (row.date_added === today) head.append(el("span", "cve-flag new", "NEW"));
+      head.append(el("time", "cve-date", row.date_added || "—"));
+      const due = row.due_date
+        ? (row.due_date < today ? "เลยกำหนด " : "Due ") + row.due_date
+        : "";
+      item.append(
+        head,
+        el("span", "cve-title", row.title || "Untitled KEV entry"),
+        el(
+          "small",
+          "cve-meta",
+          [row.vendor, row.product].filter(Boolean).join(" · ") +
+            (due ? " · " + due : ""),
+        ),
+      );
+      item.setAttribute(
+        "aria-label",
+        `${row.cve} ${row.title || ""}, added ${row.date_added || "unknown"}`,
+      );
+      return item;
+    }),
+  );
+}
+function renderCveStatus(status) {
+  const state = status?.state || "unavailable";
+  const tag = byId("cveFeedState");
+  tag.textContent = state.toUpperCase();
+  tag.className = "cve-state " + state;
+  byId("cveFeedInfo").textContent = status
+    ? `${fmt(status.record_count)} รายการ · v${status.version || "—"} · ซิงก์ ${
+        status.last_success
+          ? String(status.last_success).slice(0, 16).replace("T", " ") + " UTC"
+          : "ยังไม่เคย"
+      }`
+    : "อ่านสถานะ feed ไม่ได้";
+}
+
 async function loadStatus() {
   if (refreshing) return;
   refreshing = true;
@@ -369,6 +425,8 @@ async function loadStatus() {
     ["/api/v1/visibility", renderVisibility],
     ["/api/v1/dashboard/summary", renderOpsSummary],
     ["/api/v1/evaluation/status", renderOpsCollector],
+    ["/api/v1/intelligence/vulnerabilities?page=1&page_size=6", renderCveNews],
+    ["/api/v1/intelligence/status", renderCveStatus],
   ];
   const results = await Promise.allSettled(
     specs.map(async ([path, render]) => {
@@ -440,6 +498,8 @@ async function loadStatus() {
   }
   if (results[7].status === "rejected") renderOpsSummary(null);
   if (results[8].status === "rejected") renderOpsCollector(null);
+  if (results[9].status === "rejected") empty("cveList", "อ่านข่าว CVE ไม่ได้");
+  if (results[10].status === "rejected") renderCveStatus(null);
   byId("connectionDot").className = "dot" + (failed.length ? " pending" : "");
   byId("connectionLabel").textContent = failed.length
     ? "PARTIAL DATA"
@@ -519,6 +579,7 @@ Object.entries({
   dashboardLink: "requests",
   incidentsLink: "incidents",
   approvalsLink: "approvals",
+  cveLink: "intelligence",
 }).forEach(([id, tab]) => {
   byId(id).href = prefix + "/dashboard#" + tab;
 });

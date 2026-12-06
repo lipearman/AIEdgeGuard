@@ -460,6 +460,10 @@
       $("intelSync").disabled = false;
     }
   });
+  // Mission Control CVE news links here as dashboard?cve=CVE-…#intelligence.
+  const linkedCve = new URLSearchParams(location.search).get("cve") || "";
+  if (/^CVE-\d{4}-\d{4,}$/i.test(linkedCve))
+    $("intelSearch").value = linkedCve.toUpperCase();
   window.EdgeIntelligence = {
     refresh: () =>
       Promise.all([
