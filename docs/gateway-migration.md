@@ -771,3 +771,39 @@ curl -X POST ... -H "X-Operation-Key: uC7QxyDNrzSTynmUTFeEXfRdnunvEaGM" -d '{"ta
   (http://) → follow ไป port 80 ที่ไม่มีตัวรับ → 404
 - แก้: replacement hardcode "https://llm-server.tail923b9a.ts.net/AICallCenter/"
 - ยืนยันครบ: /AICallCenter 302 → follow https 200 ✓ funnel 200 ✓ /form 200 ✓ API JSON ✓
+
+
+## Attack Lab on the funnel: /labs/ (2026-11-12, per request)
+
+    https://llm-server.tail923b9a.ts.net/labs/php/    (CVE-2024-4577 surface)
+    https://llm-server.tail923b9a.ts.net/labs/dvwa/   (DVWA, login admin/password)
+    https://llm-server.tail923b9a.ts.net/labs/juice/  (OWASP Juice Shop)
+    /labs -> redirects to /labs/php/
+
+Routed in gateway traefik funnel.yml on entrypoint funnelroot443, priority 1000:
+crowdsec@docker + labs-auth (BasicAuth) + labs-slash + strip-labs-<name> ->
+services lab-php/lab-dvwa/lab-juice (docker DNS on edge_web).
+BasicAuth: user labs; the password is kept outside the repo in
+%LOCALAPPDATA%\AIEdgeGuard\llm-server-labs-basicauth-password.txt (rotate:
+bcrypt hash in funnel.yml labs-auth, then docker compose restart traefik in
+C:\Docker\gateway).
+SECURITY: these are deliberately-vulnerable honeypots on the PUBLIC :443
+funnel — labs-auth is the gate; remove it only deliberately (delete labs-auth
+from the funnel-labs-* middlewares lists).
+Both access styles hit the SAME containers: browser via /labs/..., attacker
+container via Host header php.lab.local (allowlist unaffected).
+
+## Attack Lab URLs (2026-11-12)
+
+Browser access (hosts entries, elevated):
+    127.0.0.1 php.lab.local
+    127.0.0.1 dvwa.lab.local
+    127.0.0.1 juicelab.lab.local
+Then: http://php.lab.local/ (PHP 8.3 CGI / CVE-2024-4577 surface),
+      http://dvwa.lab.local/ (DVWA, login admin/password),
+      http://juicelab.lab.local/ (Juice Shop).
+Traefik pilot entrypoint = host port 80 (lab routers: Host(*.lab.local) + crowdsec@docker).
+
+Mission Control attack runs: ATTACK_TARGET_ALLOWLIST=juicelab.lab.local,php.lab.local,dvwa.lab.local
+(edge-ai/.env, api recreated). Verified: attacks/run -> php.lab.local accepted,
+sqli-login 403 + alert; direct attacker T1190.php-cgi-4577 -> 403 x3 blocked.
