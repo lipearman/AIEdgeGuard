@@ -248,6 +248,69 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                 read.assert_not_awaited()
 
 
+class LoginGateTests(unittest.IsolatedAsyncioTestCase):
+    """Read-only visitors: reads and cached reports only; actions need the key."""
+
+    async def asyncSetUp(self):
+        await ApiTests.asyncSetUp(self)
+        gate = patch.object(main.settings, "operation_key", "operator-key")
+        gate.start()
+        self.addCleanup(gate.stop)
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app), base_url="http://test"
+        )
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def triage(self, cached, key=None, bypass=False):
+        async def tokens(*_):
+            yield "Fresh report"
+
+        headers = {"X-Operation-Key": key} if key else {}
+        with (
+            patch.object(
+                triage, "load_evidence", AsyncMock(return_value=triage.evidence(alert()))
+            ),
+            patch.object(triage, "cache_read", AsyncMock(return_value=cached)),
+            patch.object(triage, "cache_write", AsyncMock(return_value=True)),
+            patch.object(triage, "ollama_tokens", tokens),
+        ):
+            return await self.client.post(
+                "/api/v1/ai/triage",
+                json={"incident_id": 1, "bypass_cache": bypass},
+                headers=headers,
+            )
+
+    async def test_verify_login(self):
+        verify = "/api/v1/auth/verify"
+        self.assertEqual((await self.client.post(verify)).status_code, 403)
+        wrong = await self.client.post(verify, headers={"X-Operation-Key": "nope"})
+        self.assertEqual(wrong.status_code, 403)
+        ok = await self.client.post(verify, headers={"X-Operation-Key": "operator-key"})
+        self.assertEqual(ok.json(), {"authenticated": True, "gate": True})
+        with patch.object(main.settings, "operation_key", ""):
+            self.assertEqual((await self.client.post(verify)).json()["gate"], False)
+
+    async def test_manual_analyze_requires_login(self):
+        event = {"source": "manual", "event_type": "probe"}
+        with patch.object(main, "analyze_event", AsyncMock()) as run:
+            response = await self.client.post("/api/v1/analyze", json=event)
+        self.assertEqual(response.status_code, 403)
+        run.assert_not_awaited()
+
+    async def test_read_only_triage_replays_cache_but_cannot_generate(self):
+        cached = {"text": "Cached report", "generated_at": "now"}
+        hit = await self.triage(cached)
+        self.assertEqual(hit.status_code, 200)
+        self.assertIn("Cached report", hit.text)
+        miss = await self.triage(None)
+        self.assertEqual(miss.status_code, 401)
+        self.assertIn("Login required", miss.json()["detail"])
+        self.assertEqual((await self.triage(cached, bypass=True)).status_code, 401)
+        fresh = await self.triage(None, key="operator-key")
+        self.assertEqual(fresh.status_code, 200)
+        self.assertIn("Fresh report", fresh.text)
+
+
 @unittest.skipUnless(
     os.getenv("EDGEGUARD_TEST_DATABASE_URL"), "isolated test DB not configured"
 )

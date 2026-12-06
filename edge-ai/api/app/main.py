@@ -90,6 +90,7 @@ app.include_router(evaluation.router)
 app.include_router(cases.router)
 app.include_router(case_checks.router)
 
+
 Collection = Literal[
     "requests", "incidents", "campaigns", "decisions", "approvals", "attacks"
 ]
@@ -162,6 +163,16 @@ async def require_operation_key(
         raise HTTPException(
             status_code=403, detail="invalid or missing operation key"
         )
+
+
+@app.post("/api/v1/auth/verify")
+async def verify_login(_op: None = Depends(require_operation_key)) -> dict:
+    """Dashboard login check: 200 = operator, 403 = read-only.
+
+    Read-only is enforced server-side by require_operation_key on every
+    state-changing endpoint; the UI only mirrors it.
+    """
+    return {"authenticated": True, "gate": bool(settings.operation_key)}
 
 
 @app.post("/api/v1/intelligence/sync")
@@ -333,7 +344,9 @@ async def ingest_event(
 
 
 @app.post("/api/v1/analyze", response_model=AnalysisResult)
-async def analyze(event: EventIn) -> AnalysisResult:
+async def analyze(
+        event: EventIn, _op: None = Depends(require_operation_key)
+    ) -> AnalysisResult:
     """Run the Analysis Agent over one event. Read-only; proposes, never enforces."""
     try:
         return await analyze_event(event.model_dump())

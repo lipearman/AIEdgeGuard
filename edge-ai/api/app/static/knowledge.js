@@ -248,7 +248,11 @@
             terms.rel = "noopener noreferrer";
             section.append(terms);
           }
-          const button = n("button", "Refresh " + row.provider, "quiet-button");
+          const button = n(
+            "button",
+            "Refresh " + row.provider,
+            "quiet-button source-refresh",
+          );
           button.addEventListener("click", async () => {
             const operation = key();
             if (!operation) return;

@@ -5,12 +5,13 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 from datetime import UTC, datetime
 from typing import Literal
 
 import httpx
 import redis.asyncio as aioredis
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
@@ -367,8 +368,14 @@ async def report_stream(context, model, language, key, cached):
             await stream.aclose()
 
 
+def _operator(x_operation_key: str | None) -> bool:
+    return not settings.operation_key or secrets.compare_digest(
+        x_operation_key or "", settings.operation_key
+    )
+
+
 @router.post("/triage")
-async def triage(body: TriageInput):
+async def triage(body: TriageInput, x_operation_key: str | None = Header(None)):
     context = await load_evidence(body.incident_id, body.hostname)
     model = body.model or settings.ollama_model
     if model != settings.ollama_model:
@@ -377,6 +384,12 @@ async def triage(body: TriageInput):
             raise HTTPException(422, "Select an installed Ollama model")
     key = cache_key(context, body.language, model)
     cached = None if body.bypass_cache else await cache_read(key)
+    # Read-only visitors may replay cached reports; running the model is an
+    # operator action (it spends local GPU time), so it needs a login.
+    if cached is None and not _operator(x_operation_key):
+        raise HTTPException(
+            401, "Login required to generate a new AI report; cached reports stay public"
+        )
     return StreamingResponse(
         report_stream(context, model, body.language, key, cached),
         media_type="text/event-stream",

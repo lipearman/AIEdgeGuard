@@ -260,6 +260,14 @@ def run():
                             "page_size": size,
                             "snapshot": 1000,
                         }
+                elif path == "/api/v1/auth/verify":
+                    if r.request.headers.get("x-operation-key") != "browser-test-key":
+                        r.fulfill(
+                            status=403,
+                            json={"detail": "invalid or missing operation key"},
+                        )
+                        return
+                    data = {"authenticated": True, "gate": True}
                 else:
                     r.fulfill(status=404)
                     return
@@ -340,6 +348,28 @@ def run():
             )
             assert "47 45 54" in page.locator("#detailBody").inner_text()
             page.keyboard.press("Escape")
+            page.locator("#tab-approvals").click()
+            page.wait_for_function(
+                "document.querySelectorAll('.row-actions button').length>0"
+            )
+            # Read-only until login: the action opens the login dialog, no request.
+            assert page.locator(".auth-badge").inner_text() == "READ-ONLY"
+            assert page.evaluate("document.documentElement.dataset.auth") == "readonly"
+            page.locator(".row-actions .reject").first.click()
+            page.wait_for_selector(".auth-dialog[open]")
+            assert state["actions"] == 0
+            page.locator(".auth-field input").fill("wrong-key")
+            page.locator(".auth-submit").click()
+            page.wait_for_function(
+                "document.querySelector('.auth-error').textContent.includes('ไม่ถูกต้อง')"
+            )
+            page.locator(".auth-field input").fill("browser-test-key")
+            with page.expect_navigation():
+                page.locator(".auth-submit").click()
+            page.wait_for_function(
+                "document.querySelector('.auth-badge')?.textContent==='OPERATOR'"
+            )
+            assert page.evaluate("document.documentElement.dataset.auth") == "operator"
             page.locator("#tab-approvals").click()
             page.wait_for_function(
                 "document.querySelectorAll('.row-actions button').length>0"

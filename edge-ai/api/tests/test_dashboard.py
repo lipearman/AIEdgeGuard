@@ -101,6 +101,39 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PagingApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_public_reads_stay_open_while_writes_require_login(self):
+        """Public visitors get the read-only view; only actions need the key."""
+        incidents = [{"alert_id": "test-incident"}]
+        with (
+            patch.object(main.settings, "operation_key", "test-operation-key"),
+            patch.object(
+                dashboard_db, "summary", new=AsyncMock(return_value={"incidents": 1})
+            ),
+            patch.object(db, "list_incidents", new=AsyncMock(return_value=incidents)),
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=main.app),
+                base_url="http://test",
+            ) as client:
+                summary = await client.get("/api/v1/dashboard/summary")
+                anonymous = await client.get("/api/v1/incidents")
+                login = await client.post("/api/v1/auth/verify")
+                spoofed = await client.post(
+                    "/api/v1/auth/verify",
+                    headers={"X-EdgeGuard-Private-Auth": "1"},
+                )
+                operator = await client.post(
+                    "/api/v1/auth/verify",
+                    headers={"X-Operation-Key": "test-operation-key"},
+                )
+
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(anonymous.status_code, 200)
+        self.assertEqual(anonymous.json(), incidents)
+        self.assertEqual(login.status_code, 403)
+        self.assertEqual(spoofed.status_code, 403)
+        self.assertEqual(operator.status_code, 200)
+
     async def test_bad_collection_and_page_parameters_are_rejected(self):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=main.app), base_url="http://test"

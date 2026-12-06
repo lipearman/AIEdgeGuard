@@ -1,0 +1,133 @@
+/* Operator login control and read-only locks (see auth.js). */
+.auth-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 10px;
+}
+.auth-badge {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--amber);
+  border: 1px solid #5a4719;
+  border-radius: 3px;
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+.auth-badge.operator {
+  color: var(--green);
+  border-color: #1d5b48;
+}
+.auth-button {
+  letter-spacing: 0.08em;
+  min-height: 28px;
+  padding: 5px 10px;
+}
+.auth-button[hidden] {
+  display: none;
+}
+
+/* Locked actions stay focusable/clickable so a click can explain itself
+   by opening the login dialog. */
+html[data-auth="readonly"] :is(
+    [data-requires-login],
+    .row-actions button,
+    #runLab,
+    #attack,
+    #assetSave,
+    #assetAssess,
+    #epssFetch,
+    #intelSync,
+    #sourceNvdFetch,
+    .source-refresh,
+    #evalCreateSave,
+    #evalLabelSave,
+    #evalRun,
+    #assetForm button:not([type="button"]),
+    #sourceAssessmentForm button:not([type="button"]),
+    .review-form button:not([type="button"]),
+    .case-create button:not([type="button"]),
+    .check-create button:not([type="button"]),
+    .check-review-form button:not([type="button"])
+  ) {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.6);
+}
+html[data-auth="readonly"] #triageBypass {
+  cursor: not-allowed;
+}
+
+.auth-dialog {
+  max-width: 420px;
+}
+.auth-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.auth-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0 0 16px;
+}
+.auth-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.auth-field input {
+  background: #030d17;
+  color: var(--text);
+  border: 1px solid #28506a;
+  border-radius: 4px;
+  padding: 9px 10px;
+  font: inherit;
+  font-size: 14px;
+}
+.auth-error {
+  min-height: 1.4em;
+  color: var(--red);
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+.auth-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.auth-actions .quiet-button {
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.auth-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  max-width: min(420px, calc(100% - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  background: #071624;
+  border: 1px solid #5a4719;
+  border-radius: 6px;
+  color: var(--amber);
+  font-size: 12px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+  pointer-events: none;
+  z-index: 50;
+}
+.auth-toast.show {
+  opacity: 1;
+  transform: none;
+}
+@media (max-width: 640px) {
+  .auth-badge {
+    display: none;
+  }
+}

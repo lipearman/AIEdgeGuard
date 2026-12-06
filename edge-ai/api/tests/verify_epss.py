@@ -227,12 +227,29 @@ def run():
                 "document.querySelector('#epssStatus').textContent.includes('operation key')"
             )
             assert page.evaluate("sessionStorage.getItem('opkey')") is None
+            # A rejected key ends the operator session: the next fetch asks
+            # for a login instead of re-prompting, and sends nothing.
+            page.wait_for_function(
+                "document.documentElement.dataset.auth==='readonly'"
+            )
+            posts = state["posts"]
+            page.locator("#epssFetch").click()
+            page.wait_for_selector(".auth-dialog[open]")
+            assert state["posts"] == posts and state["prompts"] == 1
+            page.locator(".auth-field input").fill("fixture-operation-key")
+            with page.expect_navigation():
+                page.locator(".auth-submit").click()
+            page.wait_for_selector(".intel-entry")
+            page.locator('button[aria-label^="View EPSS for"]').click()
+            page.wait_for_function(
+                "document.querySelector('#epssCve').value==='CVE-2024-4577'"
+            )
             state["mode"] = "failed"
             page.locator("#epssFetch").click()
             page.wait_for_function(
                 "document.querySelector('#epssStatus').textContent.includes('refresh_failed')"
             )
-            assert state["prompts"] == 2
+            assert state["prompts"] == 1
             assert "Retained earlier score" in page.locator("#epssResult").inner_text()
             state["mode"] = "missing"
             page.locator("#epssView").click()

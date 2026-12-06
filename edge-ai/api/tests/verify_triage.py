@@ -131,10 +131,22 @@ def run():
                         )
                     )
                     r.fulfill(content_type="text/event-stream", body=result)
+                elif path.endswith("/api/v1/auth/verify"):
+                    ok = r.request.headers.get("x-operation-key") == "browser-test-key"
+                    r.fulfill(
+                        status=200 if ok else 403,
+                        json={"authenticated": True, "gate": True}
+                        if ok
+                        else {"detail": "invalid or missing operation key"},
+                    )
                 else:
                     r.fulfill(status=404, json={"detail": "Unknown mock"})
 
             page.route("**/*", route)
+            # Bypass/regeneration are operator actions: run this flow logged in.
+            page.add_init_script(
+                "sessionStorage.setItem('opkey','browser-test-key')"
+            )
             page.goto("http://127.0.0.1:8099/dashboard#triage")
             page.locator(".triage-alert").first.wait_for()
             page.evaluate("document.fonts.ready")
