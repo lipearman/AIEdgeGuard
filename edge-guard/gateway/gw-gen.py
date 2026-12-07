@@ -29,6 +29,7 @@ for name, addr in {
     "tailroot8447": ":8097",
     "tail14000": ":8098",
     "tail18791": ":8099",
+    "tail8444": ":8101",
 }.items():
     eps[name] = {"address": addr, "forwardedHeaders": dict(trusted)}
 eps["local8080"] = {"address": ":8080"}
@@ -49,6 +50,8 @@ LOCAL_RELAYS = {
     "15173": None,            # Shipfox dashboard
     "16101": None,            # Shipfox API
     "18880": None,            # InsureAI public trial
+    "13000": None,            # floodwatch web (its JS calls http://ai-edge-server:18000)
+    "18000": None,            # floodwatch API + WebSocket
 }
 for port in LOCAL_RELAYS:
     eps[f"local{port}"] = {"address": f":{port}"}
@@ -163,6 +166,17 @@ r["relay-8447"] = {
     "rule": f"{HOST} && PathPrefix(`/`)",
     "priority": 1,
     "middlewares": pub + [relay_mw("relay-8447-headers", "8447")],
+    "service": "llm-relay",
+}
+
+# ---- tailnet :8444 (InsureAI staff app + Keycloak; was https://llm-server...:8444)
+# tailscale serve --https=8444 -> 127.0.0.1:18112 -> :8101. Client Host kept:
+# Keycloak (KC_HOSTNAME) and the web app (AUTH_URL) use fixed URLs anyway.
+r["relay-8444"] = {
+    "entryPoints": ["tail8444"],
+    "rule": f"{HOST} && PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": pub + [relay_mw("relay-8444-headers", "8444", None)],
     "service": "llm-relay",
 }
 

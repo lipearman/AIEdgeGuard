@@ -13,7 +13,7 @@ ORIG_R=$(ls -t $W/routes.yaml.orig-* | head -1)
 IMAGE=$(docker inspect $GW -f '{{.Config.Image}}')
 # Ports relayed to apps that stay on llm-server (must match LOCAL_RELAYS in gw-gen.py)
 # plus Gitea SSH; published on all interfaces like :8080.
-LOCAL_PORTS="4566 8888 3001 3300 4310 5173 8125 8200 8400 8766 15173 16101 18880 2322"
+LOCAL_PORTS="4566 8888 3001 3300 4310 5173 8125 8200 8400 8766 15173 16101 18880 13000 18000 2322"
 PUB=""; for p in $LOCAL_PORTS; do PUB="$PUB -p $p:$p"; done
 echo "== $(date -Is) apply; image=$IMAGE backups=$ORIG_T $ORIG_R"
 
@@ -46,7 +46,7 @@ docker run -d --name $GW --restart unless-stopped \
   -v aiedge-gateway-traefik-logs:/var/log/traefik \
   --network aiedge-gateway_ingress \
   -p 127.0.0.1:18104:8092 -p 127.0.0.1:18105:8093 -p 127.0.0.1:18106:8094 \
-  -p 127.0.0.1:18101:8091 -p 127.0.0.1:18107:8095 -p 127.0.0.1:18108:8096 -p 127.0.0.1:18109:8097 -p 127.0.0.1:18110:8098 -p 127.0.0.1:18111:8099 \
+  -p 127.0.0.1:18101:8091 -p 127.0.0.1:18107:8095 -p 127.0.0.1:18108:8096 -p 127.0.0.1:18109:8097 -p 127.0.0.1:18110:8098 -p 127.0.0.1:18111:8099 -p 127.0.0.1:18112:8101 \
   -p 8080:8080 $PUB \
   "$IMAGE" --configFile=/etc/traefik/runtime/traefik.yaml >/dev/null || rollback "docker run failed"
 docker network connect aiedge-stage_stage $GW || rollback "net stage"
@@ -103,6 +103,9 @@ expect "8766 AIShop voice (relay)"          '404'     -H "Host: ai-edge-server:8
 expect "15173 Shipfox dashboard (relay)"    '200'     -H "Host: ai-edge-server:15173" http://127.0.0.1:15173/
 expect "16101 Shipfox API (relay)"          '404'     -H "Host: ai-edge-server:16101" http://127.0.0.1:16101/
 expect "18880 InsureAI trial (relay)"       '307'     -H "Host: ai-edge-server:18880" http://127.0.0.1:18880/
+expect "13000 floodwatch web (relay)"       '200'     -H "Host: ai-edge-server:13000" http://127.0.0.1:13000/
+expect "18000 floodwatch API (relay)"       '200'     -H "Host: ai-edge-server:18000" http://127.0.0.1:18000/api/system/data-readiness
+expect "8444 InsureAI Keycloak realm (relay)" '200'   -H "Host: $H:8444" http://127.0.0.1:18112/auth/realms/insureai
 BIN=$(mktemp); head -c 100000 /dev/urandom > "$BIN"
 expect "8888 binary POST passes WAF (401)"  '401'     -H "Host: ai-edge-server:8888" --data-binary @"$BIN" http://127.0.0.1:8888/predict
 expect "4566 binary PUT passes WAF (404)"   '404'     -H "Host: ai-edge-server:4566" -X PUT --data-binary @"$BIN" http://127.0.0.1:4566/aiedge-probe-nonexistent/x.bin

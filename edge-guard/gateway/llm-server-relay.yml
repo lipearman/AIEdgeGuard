@@ -204,11 +204,45 @@ http:
       middlewares:
       - aiedge-only
       service: aiedge-port-18880
+    # http://ai-edge-server:13000 / :18000 = floodwatch web / API (+ WebSocket).
+    # Bound to this host's Tailscale IP (FLOODWATCH_BIND_ADDRESS), not 127.0.0.1.
+    aiedge-relay-13000:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `13000`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-13000
+    aiedge-relay-18000:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `18000`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      service: aiedge-port-18000
+    # https://ai-edge-server.tail923b9a.ts.net:8444 = InsureAI staff app + Keycloak /auth
+    # (was https://llm-server...:8444). Sent to the plain-HTTP caddy listener; the
+    # browser side is HTTPS (tailscale serve on ai-edge-server), so say so.
+    aiedge-relay-8444:
+      entryPoints:
+      - web9002
+      rule: Header(`X-AIEdge-Entry`, `8444`)
+      priority: 19000
+      middlewares:
+      - aiedge-only
+      - aiedge-proto-https
+      service: aiedge-port-18880
   middlewares:
     aiedge-suno-api-path:
       replacePathRegex:
         regex: ^/suno/api(/.*)?$
         replacement: /api$1
+    aiedge-proto-https:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-Proto: https
     aiedge-only:
       ipAllowList:
         sourceRange:
@@ -292,6 +326,14 @@ http:
       loadBalancer:
         servers:
         - url: http://127.0.0.1:16101
+    aiedge-port-13000:
+      loadBalancer:
+        servers:
+        - url: http://100.99.80.84:13000
+    aiedge-port-18000:
+      loadBalancer:
+        servers:
+        - url: http://100.99.80.84:18000
     aiedge-port-18880:
       loadBalancer:
         servers:
