@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from app import applicability, assets, case_checks, cases, epss, evaluation, intelligence, investigation, knowledge, reviews, telemetry, traffic, triage, watcher, worker
 from app.agents import attack, decider, decision, defense, detection, learning
+from app import containment, identity, signoffs
 from app.agents.analysis import AnalysisResult, analyze_event
 from app.config import settings
 from app.integrations import crowdsec_client, dashboard_db, db, ollama_client
@@ -52,6 +53,8 @@ async def lifespan(app: FastAPI):
     await applicability.init_schema()
     await cases.init_schema()
     await case_checks.init_schema()
+    await identity.init_schema()
+    await signoffs.init_schema()
     _background.append(asyncio.create_task(cases.run()))
     if settings.intelligence_enabled:
         _background.append(asyncio.create_task(intelligence.run()))
@@ -89,6 +92,9 @@ app.include_router(applicability.router)
 app.include_router(evaluation.router)
 app.include_router(cases.router)
 app.include_router(case_checks.router)
+app.include_router(identity.router)
+app.include_router(containment.router)
+app.include_router(signoffs.router)
 
 
 Collection = Literal[
@@ -140,29 +146,12 @@ _STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
 
-async def require_operation_key(
-    x_operation_key: str | None = Header(
-        default=None, alias="X-Operation-Key"
-    ),
-) -> None:
-    """Server-side gate for state-changing endpoints.
-
-    These endpoints are exposed on the public funnel (/AIEdgeGuard/*), so a
-    shared operation key is required. The browser prompts for the key and
-    sends it via the X-Operation-Key header; the comparison happens here
-    (client-side popups are UX only, never security).
-
-    Gate behavior: OPERATION_KEY set in edge-ai/.env = enforced.
-    Unset = ungated (dev/tests only — production MUST set it).
-    """
-    if not settings.operation_key:
-        return  # dev mode: gate disabled when no key configured
-    if not x_operation_key or not secrets.compare_digest(
-        x_operation_key, settings.operation_key
-    ):
-        raise HTTPException(
-            status_code=403, detail="invalid or missing operation key"
-        )
+# Writes need a named account (password + TOTP session, role analyst or
+# higher) or the break-glass Operation Key; see app/identity.py. The old name
+# stays so every existing endpoint keeps its gate. Approve/reject of response
+# actions needs the responder role.
+require_operation_key = identity.require("analyst")
+require_responder = identity.require("responder")
 
 
 @app.post("/api/v1/auth/verify")
@@ -445,52 +434,31 @@ async def decisions_list(limit: int = 50) -> list[dict]:
 
 @app.post("/api/v1/decisions/{decision_id}/approve")
 async def decision_approve(
-        decision_id: int, _op: None = Depends(require_operation_key)
+        decision_id: int, who: identity.Principal = Depends(require_responder)
     ) -> dict:
-    """Human approval — executes the proposed action via the Defense executor."""
+    """Human approval — executes the proposed action via the Defense executor.
+
+    Two-person actions (host isolation) need a second, different named account.
+    """
     try:
-        d = await db.get_decision(decision_id)
+        return await containment.approve(decision_id, who)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"db: {exc}") from exc
-    if not d:
-        raise HTTPException(status_code=404, detail="decision not found")
-    if d["status"] != "pending_approval":
-        raise HTTPException(status_code=409, detail=f"decision status is {d['status']}")
-    try:
-        result = await defense.execute_stored(decision_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="execution could not be confirmed; check CrowdSec before retrying",
-        ) from exc
-    status = "executed" if result.get("ok") else "failed"
-    return {"decision_id": decision_id, "status": status, "result": result}
 
 
 @app.post("/api/v1/decisions/{decision_id}/reject")
 async def decision_reject(
-        decision_id: int, _op: None = Depends(require_operation_key)
+        decision_id: int, _who: identity.Principal = Depends(require_responder)
     ) -> dict:
     """Human rejection — marks the proposal rejected (nothing executes)."""
     try:
-        d = await db.get_decision(decision_id)
+        return await containment.reject(decision_id)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"db: {exc}") from exc
-    if not d:
-        raise HTTPException(status_code=404, detail="decision not found")
-    changed = await db.update_decision_status(
-        decision_id,
-        "rejected",
-        result="rejected by human",
-        expected_status="pending_approval",
-    )
-    if not changed:
-        raise HTTPException(
-            status_code=409, detail="decision is no longer pending approval"
-        )
-    return {"decision_id": decision_id, "status": "rejected"}
 
 
 @app.get("/api/v1/policy")

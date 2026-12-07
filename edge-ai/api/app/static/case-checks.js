@@ -77,6 +77,10 @@
         <p class="check-status check-review-status" role="status">เลือก check ที่บันทึกแล้วก่อนให้ความเห็น</p><details><summary>Review revision history</summary><div class="check-review-history"></div><div class="case-pager review-pager"><button class="quiet-button review-prev">Previous</button><span>—</span><button class="quiet-button review-next">Next</button></div></details>
       </section></div>`;
     parent.append(root);
+    const signoff = window.EdgeSignoffs?.attach(
+      root.querySelector(".case-checks-inner"),
+      caseRecord.id,
+    );
     const reloadChecks = n("button", "Reload checks", "quiet-button");
     reloadChecks.type = "button";
     root.querySelector(".check-list-status").before(reloadChecks);
@@ -232,6 +236,7 @@
     }
     function render(data) {
       current = data;
+      signoff?.refresh(data.id);
       restoreSelector();
       findingPage = 1;
       const r = data.report,

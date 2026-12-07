@@ -57,6 +57,16 @@ The [held-out evaluation procedure](behavior-evaluation.md#preparing-the-held-ou
 
 **Release 4A delivered 2026-12-07:** [Rate limiting](rate-limiting.md) adds a per-client-IP baseline limit on every public gateway route and a policy-gated `rate_limit` action. The action sets a per-IP gateway throttle in Redis with a TTL, which the gateway enforces through a fail-open forwardAuth service. Allowed targets, TTL, approval and rollback are covered by tests and by a live gateway test. Auto-execution stays off. Rollback uses the TTL or an operator CLI, not a dashboard control. Containment (host isolation) and roles/MFA are still open.
 
+**Release 4B delivered 2026-12-07:**
+
+- **Named accounts.** [Named accounts](identity.md) replace the shared key for daily work: password + TOTP, roles viewer/analyst/responder/admin, sessions with CSRF protection, lockout and an append-only audit log. The Operation Key remains as an audited break-glass admin.
+- **Evidence sign-off.** [Independent evidence sign-off](evidence-signoff.md) needs two different named people, and reports "independently verified" only with two sensor families.
+- **Host isolation.** [Host isolation](containment.md) needs two different named approvers, an agent allowlist (empty as shipped), a TTL with automatic release, and agent scripts for Linux (nftables, tested in a network namespace) and Windows (dry run only).
+- **Throttles.** Throttles have a dashboard Remove button.
+- **Baseline review.** The gateway baseline was measured against one day of traffic and kept.
+
+Not yet done: a real Wazuh active-response test on a lab agent.
+
 1. Add action-specific notification, rate-limit and containment playbooks only after identity, authorization, allowed targets, TTL, approval and rollback are tested for each action.
 2. Add roles/MFA or an identity provider, read/write separation and redacted public-demo data. Preserve policy/executor separation and give the LLM no shell/firewall tools.
 3. Pin dependencies/images, automate schema/rollback tests and CI, and verify private management endpoints from a second client.

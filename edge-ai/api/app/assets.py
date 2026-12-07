@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app import identity
 from app.config import settings
 from app.cpe import cpe_parts
 from app.integrations import db
@@ -413,9 +414,7 @@ async def save(asset_id, body):
                 json.dumps(payload),
                 body.declared_by,
                 body.rationale,
-                "shared_operation_key"
-                if settings.operation_key
-                else "development_ungated",
+                identity.auth_label("development_ungated"),
                 body.request_id,
             ),
         )

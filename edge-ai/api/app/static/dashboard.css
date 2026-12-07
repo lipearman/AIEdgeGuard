@@ -379,6 +379,7 @@
 }
 .record-badge.medium,
 .record-badge.pending_approval,
+.record-badge.awaiting_second_approval,
 .record-badge.execution_unknown,
 .record-badge.http-4xx {
   border-color: #675023;

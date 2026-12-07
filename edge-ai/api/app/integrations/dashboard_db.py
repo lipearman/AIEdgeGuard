@@ -41,12 +41,12 @@ SPECS = {
     ),
     "decisions": (
         "decisions",
-        "id,created_at,incident_alert_id,action,target,duration_seconds,confidence,severity,policy_verdict,policy_reason,status,executed_at,result",
+        "id,created_at,incident_alert_id,action,target,duration_seconds,confidence,severity,policy_verdict,policy_reason,status,executed_at,result,decided_by,required_approvals,approvals",
         ["incident_alert_id", "target", "action", "policy_reason", "status"],
     ),
     "approvals": (
         "decisions",
-        "id,created_at,incident_alert_id,action,target,duration_seconds,confidence,severity,policy_verdict,policy_reason,status",
+        "id,created_at,incident_alert_id,action,target,duration_seconds,confidence,severity,policy_verdict,policy_reason,status,proposed_by,required_approvals,approvals",
         ["incident_alert_id", "target", "action", "policy_reason"],
     ),
     "attacks": (
@@ -119,7 +119,7 @@ async def page(
     table, columns, searchable = SPECS[kind]
     clauses, values = ["TRUE"], []
     if kind == "approvals":
-        clauses.append("status='pending_approval'")
+        clauses.append("status IN ('pending_approval','awaiting_second_approval')")
     if query:
         pattern = (
             "%"
@@ -205,7 +205,7 @@ async def summary():
           (SELECT count(*) FROM incidents) AS incidents,
           (SELECT count(*) FROM incidents WHERE analysis IS NOT NULL) AS analyzed,
           (SELECT count(*) FROM campaigns) AS campaigns,
-          (SELECT count(*) FROM decisions WHERE status='pending_approval') AS pending,
+          (SELECT count(*) FROM decisions WHERE status IN ('pending_approval','awaiting_second_approval')) AS pending,
           (SELECT count(*) FROM decisions WHERE status='executed') AS executed,
           (SELECT count(*) FROM attacks) AS attacks,
           (SELECT count(*) FROM gateway_requests) AS requests,

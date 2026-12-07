@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import identity
 from app.config import settings
 from app.integrations import db
 
@@ -108,9 +109,7 @@ async def save(incident_id, body):
                 body.rationale,
                 body.corrected_attack_type,
                 body.corrected_severity,
-                "shared_operation_key"
-                if settings.operation_key
-                else "development_ungated",
+                identity.auth_label("development_ungated"),
                 body.request_id,
             ),
         )

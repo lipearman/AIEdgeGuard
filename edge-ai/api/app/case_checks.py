@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import identity as auth_identity
 from app.config import settings
 from app.evaluation import operation_key
 from app.integrations import db
@@ -504,9 +505,7 @@ async def save_check(identity, body):
         report = await inspect_case(cur, case)
         report.update(
             checked_at=datetime.now(UTC).isoformat(),
-            authentication="shared_operation_key"
-            if settings.operation_key
-            else "operation_key_disabled",
+            authentication=auth_identity.auth_label(),
         )
         await cur.execute(
             "INSERT INTO case_checks(id,case_id,input_hash,specification,report,content_hash) VALUES (%s,%s,%s,%s::jsonb,%s::jsonb,%s) RETURNING *",
@@ -566,9 +565,7 @@ async def save_review(case_id, body):
                 body.verdict,
                 body.reviewer_label,
                 body.rationale,
-                "shared_operation_key"
-                if settings.operation_key
-                else "operation_key_disabled",
+                auth_identity.auth_label(),
                 body.request_id,
             ),
         )

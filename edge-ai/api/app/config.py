@@ -70,5 +70,13 @@ class Settings(BaseSettings):
 
     intelligence_enabled: bool = True  # public catalog sync: KEV/DROP daily, ATT&CK weekly; NVD/EPSS on demand
 
+    # --- Host isolation (Wazuh active response; see docs/containment.md) ---
+    # Empty URL = not configured: isolate_host decisions fail closed. Use a
+    # dedicated Wazuh API user that may only run active responses.
+    wazuh_api_url: str = ""  # e.g. https://aiedge-wazuh-manager:55000
+    wazuh_api_user: str = ""
+    wazuh_api_password: str = ""
+    wazuh_api_verify_tls: bool = False  # the manager's API cert is self-signed by default
+
 
 settings = Settings()

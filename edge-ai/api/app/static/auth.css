@@ -48,7 +48,8 @@ html[data-auth="readonly"] :is(
     .review-form button:not([type="button"]),
     .case-create button:not([type="button"]),
     .check-create button:not([type="button"]),
-    .check-review-form button:not([type="button"])
+    .check-review-form button:not([type="button"]),
+    .signoff-form button:not([type="button"])
   ) {
   opacity: 0.45;
   cursor: not-allowed;
@@ -130,4 +131,25 @@ html[data-auth="readonly"] #triageBypass {
   .auth-badge {
     display: none;
   }
+}
+
+.auth-badge.break-glass {
+  color: var(--red);
+  border-color: #6a2626;
+}
+.auth-named {
+  display: grid;
+  gap: 10px;
+}
+.auth-glass {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.auth-glass summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.auth-glass .auth-hint {
+  margin-bottom: 8px;
 }

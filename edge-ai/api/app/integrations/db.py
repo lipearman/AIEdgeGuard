@@ -69,6 +69,11 @@ CREATE TABLE IF NOT EXISTS decisions (
     executed_at      timestamptz,
     result           text NOT NULL DEFAULT ''
 );
+-- Who decided (app/identity.py auth labels). Two-person actions (host
+-- isolation) need approvals from required_approvals DIFFERENT named users.
+ALTER TABLE decisions ADD COLUMN IF NOT EXISTS required_approvals int NOT NULL DEFAULT 1;
+ALTER TABLE decisions ADD COLUMN IF NOT EXISTS approvals jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE decisions ADD COLUMN IF NOT EXISTS decided_by text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS attacks (
     id                serial PRIMARY KEY,
     created_at        timestamptz NOT NULL DEFAULT now(),
@@ -435,14 +440,18 @@ async def create_decision(
     policy_reason: str,
     policy_checks: list,
     status: str,
+    proposed_by: str = "analysis-agent",
+    required_approvals: int = 1,
+    approvals: list | None = None,
 ) -> int:
     async with await _connect() as conn:
         cur = await conn.execute(
             """
             INSERT INTO decisions (incident_alert_id, action, target,
                 duration_seconds, confidence, severity, policy_verdict,
-                policy_reason, policy_checks, status)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                policy_reason, policy_checks, status, proposed_by,
+                required_approvals, approvals)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
             (
@@ -456,11 +465,44 @@ async def create_decision(
                 policy_reason,
                 json.dumps(policy_checks),
                 status,
+                proposed_by,
+                max(1, int(required_approvals)),
+                json.dumps(approvals or []),
             ),
         )
         row = await cur.fetchone()
         await conn.commit()
         return row[0]
+
+
+async def add_approval(decision_id: int, approval: dict, expected_status: str) -> bool:
+    """Append one approval if this user has not approved this decision yet.
+
+    Atomic (single UPDATE): two concurrent approvals by the same user, or an
+    approval racing a status change, cannot both land.
+    """
+    async with await _connect() as conn:
+        cur = await conn.execute(
+            """
+            UPDATE decisions SET approvals = approvals || %s::jsonb
+             WHERE id = %s AND status = %s
+               AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(approvals) a
+                                WHERE a->>'user_id' = %s)
+            RETURNING id
+            """,
+            (json.dumps([approval]), decision_id, expected_status, approval["user_id"]),
+        )
+        row = await cur.fetchone()
+        await conn.commit()
+        return row is not None
+
+
+async def set_decided_by(decision_id: int, label: str) -> None:
+    async with await _connect() as conn:
+        await conn.execute(
+            "UPDATE decisions SET decided_by = %s WHERE id = %s", (label[:200], decision_id)
+        )
+        await conn.commit()
 
 
 async def list_decisions(limit: int = 50) -> list[dict]:
@@ -469,7 +511,8 @@ async def list_decisions(limit: int = 50) -> list[dict]:
             """
             SELECT id, created_at, incident_alert_id, action, target,
                    duration_seconds, confidence, severity, policy_verdict,
-                   policy_reason, status, executed_at, result
+                   policy_reason, status, executed_at, result,
+                   proposed_by, required_approvals, approvals, decided_by
               FROM decisions ORDER BY id DESC LIMIT %s
             """,
             (min(limit, 200),),
@@ -489,6 +532,10 @@ async def list_decisions(limit: int = 50) -> list[dict]:
         "status",
         "executed_at",
         "result",
+        "proposed_by",
+        "required_approvals",
+        "approvals",
+        "decided_by",
     ]
     return [dict(zip(cols, r)) for r in rows]
 
@@ -499,7 +546,8 @@ async def get_decision(decision_id: int) -> dict | None:
             """
             SELECT id, created_at, incident_alert_id, action, target,
                    duration_seconds, confidence, severity, policy_verdict,
-                   policy_reason, policy_checks, status, executed_at, result
+                   policy_reason, policy_checks, status, executed_at, result,
+                   proposed_by, required_approvals, approvals, decided_by
               FROM decisions WHERE id = %s
             """,
             (decision_id,),
@@ -522,6 +570,10 @@ async def get_decision(decision_id: int) -> dict | None:
         "status",
         "executed_at",
         "result",
+        "proposed_by",
+        "required_approvals",
+        "approvals",
+        "decided_by",
     ]
     return dict(zip(cols, row))
 

@@ -1,0 +1,73 @@
+/* Containment workspace (see containment.js). */
+.containment-workspace {
+  display: grid;
+  gap: 18px;
+}
+.containment-workspace[hidden] {
+  display: none;
+}
+.contain-panel {
+  border: 1px solid #173a52;
+  border-radius: 6px;
+  padding: 14px 16px;
+  background: #041220;
+}
+.contain-head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.contain-note {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.contain-policy dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0 0 14px;
+  font-size: 12px;
+}
+.contain-policy dt {
+  color: var(--muted);
+}
+.contain-policy dd {
+  margin: 0;
+}
+.contain-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.contain-field {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.contain-field :is(input, select) {
+  background: #030d17;
+  color: var(--text);
+  border: 1px solid #28506a;
+  border-radius: 4px;
+  padding: 8px 9px;
+  font: inherit;
+  font-size: 13px;
+}
+.contain-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.contain-result {
+  min-height: 1.4em;
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--amber);
+}
+html[data-auth="readonly"] .contain-panel [data-requires-login] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

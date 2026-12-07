@@ -21,6 +21,20 @@ defaults:
 rate_limit:
   requests_per_second: 2
   burst: 10
+# Host isolation (containment). Operator-initiated only: the AI never proposes
+# it, and it is NOT in allowlist.actions below. A responder requests it; a
+# DIFFERENT named account must approve (the break-glass key cannot). The agent
+# script cuts every connection except to the Wazuh manager and restores itself
+# when the TTL ends, even if the manager is unreachable.
+host_isolation:
+  # Wazuh agent IDs that MAY be isolated. Empty = nothing can be isolated.
+  # Today's agents are all production hosts (001 llm-server-wsl,
+  # 002 llm-server-windows, 003 ai-edge-server); add one only on purpose.
+  allowed_agents: []
+  protected_agents: ["000", "003"] # never: the manager / the security host itself
+  default_seconds: 900
+  max_seconds: 3600
+  required_approvals: 2
 allowlist:
   actions: # the ONLY verbs the Defense executor accepts
     - temporary_ip_block

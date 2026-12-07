@@ -53,3 +53,29 @@
 .case-checks select {
   max-width: 100%;
 }
+
+/* Independent sign-off (signoffs.js) */
+.signoff-item {
+  border-left: 3px solid #5a4719;
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+.signoff-item[data-outcome="independently_verified"] {
+  border-color: #1d5b48;
+}
+.signoff-item[data-outcome="disputed"] {
+  border-color: #6a2626;
+}
+.signoff-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.signoff-form textarea {
+  background: #030d17;
+  color: var(--text);
+  border: 1px solid #28506a;
+  border-radius: 4px;
+  padding: 8px;
+  font: inherit;
+}

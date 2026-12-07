@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import assets, investigation
+from app import identity as auth_identity
 from app.config import settings
 from app.evaluation import operation_key
 from app.event_time import extract
@@ -359,9 +360,7 @@ async def _create(identity, body):
             "limits": {"event_nodes": 80, "decisions": 20, "expansion_hops": 1},
             "late_arrival_policy": "Snapshot membership is fixed; later ingestion requires a new case UUID, even for older event times",
             "confidence_scope": "Ordinal strength of the stated association/reference, not probability of attack or causation",
-            "authentication": "shared_operation_key"
-            if settings.operation_key
-            else "operation_key_disabled",
+            "authentication": auth_identity.auth_label(),
         }
         await cur.execute(
             "INSERT INTO evidence_cases(id,input_hash,specification,graph,content_hash) VALUES (%s,%s,%s::jsonb,%s::jsonb,%s) RETURNING *",

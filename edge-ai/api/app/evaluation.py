@@ -254,11 +254,9 @@ async def snapshot(identity, body):
 
 
 def authentication():
-    from app.config import settings
+    from app import identity
 
-    return (
-        "shared_operation_key" if settings.operation_key else "operation_key_disabled"
-    )
+    return identity.auth_label()
 
 
 async def append_label(cur, identity, body):
@@ -516,13 +514,11 @@ async def run_replay(identity, run_id):
         return saved
 
 
-async def operation_key(x_operation_key: str | None = Header(None)):
-    from app.config import settings
+# Named account (analyst+) or the break-glass Operation Key; see app/identity.py.
+# cases.py and case_checks.py import this same gate.
+from app import identity  # noqa: E402
 
-    if settings.operation_key and not secrets.compare_digest(
-        x_operation_key or "", settings.operation_key
-    ):
-        raise HTTPException(403, "Operation key required")
+operation_key = identity.require("analyst")
 
 
 @router.put("/datasets/{identity}", dependencies=[Depends(operation_key)])

@@ -54,6 +54,10 @@ const tabs = {
   requests: ["HTTP request explorer", "Retained gateway access-log history"],
   incidents: ["Incident center", "HTTP-WAF · Network-IDS · Host-EDR evidence"],
   approvals: ["Approval queue", "Review each proposed action before execution"],
+  containment: [
+    "Containment",
+    "Gateway throttles and two-person host isolation",
+  ],
   campaigns: ["Attack campaigns", "Correlated incidents in the database"],
   decisions: [
     "Decision history",
@@ -132,6 +136,7 @@ function badge(value) {
     "failed",
     "rejected",
     "pending_approval",
+    "awaiting_second_approval",
     "executed",
     "execution_unknown",
   ];
@@ -281,6 +286,7 @@ function configureFilters() {
           ["", "All statuses"],
           ...[
             "pending_approval",
+            "awaiting_second_approval",
             "executing",
             "executed",
             "failed",
@@ -304,6 +310,7 @@ function configureFilters() {
     "triage",
     "intelligence",
     "assets",
+    "containment",
     "sources",
     "evaluation",
   ].includes(kind);
@@ -312,6 +319,7 @@ function configureFilters() {
     "triage",
     "intelligence",
     "assets",
+    "containment",
     "sources",
     "evaluation",
   ].includes(kind);
@@ -319,18 +327,21 @@ function configureFilters() {
     "triage",
     "intelligence",
     "assets",
+    "containment",
     "sources",
     "evaluation",
   ].includes(kind);
   $("knowledgeWorkspace").hidden = kind !== "sources";
   $("evaluationWorkspace").hidden = kind !== "evaluation";
   $("assetsWorkspace").hidden = kind !== "assets";
+  $("containmentWorkspace").hidden = kind !== "containment";
   $("intelligenceWorkspace").hidden = kind !== "intelligence";
   $("triageWorkspace").hidden = kind !== "triage";
   document.querySelector(".capture-note").hidden = [
     "triage",
     "intelligence",
     "assets",
+    "containment",
     "sources",
     "evaluation",
   ].includes(kind);
@@ -399,6 +410,13 @@ async function loadPage() {
       if (ticket === sequence)
         $("refreshState").textContent =
           "Source-qualified references · operator-declared products";
+      return;
+    }
+    if (kind === "containment") {
+      await window.EdgeContainment.refresh();
+      if (ticket === sequence)
+        $("refreshState").textContent =
+          "Throttles · host isolation (2-person) · ทุกคำสั่งบันทึกเป็น decision";
       return;
     }
     if (kind === "assets") {
@@ -607,14 +625,32 @@ function renderTable() {
         "path-cell",
       );
       textCell(row, "Duration", item.duration_seconds + " s");
-      textCell(row, "Policy reason", item.policy_reason, "evidence-cell");
+      const need = item.required_approvals || 1;
+      const people = (item.approvals || []).map((a) => a.username);
+      textCell(
+        row,
+        "Policy reason",
+        need > 1
+          ? pathCopy(
+              `2-person · ${people.length}/${need} approved`,
+              people.length
+                ? `โดย ${people.join(", ")} · ต้องเป็นคนอื่น (บัญชีของตัวเอง ไม่ใช่ Operation Key)`
+                : item.policy_reason,
+            )
+          : item.policy_reason,
+        "evidence-cell",
+      );
       const cell = actions(),
         buttons = node("span", "row-actions");
       for (const verb of ["approve", "reject"]) {
         const button = node(
           "button",
           verb,
-          verb === "approve" ? "Approve" : "Reject",
+          verb === "approve"
+            ? need > 1
+              ? `Approve ${people.length + 1}/${need}`
+              : "Approve"
+            : "Reject",
         );
         button.type = "button";
         button.addEventListener("click", () => act(item, verb, button));
@@ -642,7 +678,11 @@ function renderTable() {
         "path-cell",
       );
       textCell(row, "Policy verdict", item.policy_verdict);
-      textCell(row, "Status", badge(item.status));
+      const status = node("span");
+      status.append(badge(item.status));
+      if (item.decided_by)
+        status.append(node("small", "record-subtitle", item.decided_by));
+      textCell(row, "Status", status);
       actions();
     } else {
       textCell(row, "Created (UTC)", date(item.created_at));
@@ -962,28 +1002,28 @@ async function openDetail(index) {
 }
 
 async function act(item, verb, button) {
-  if (
-    !confirm(
-      `${verb === "approve" ? "อนุมัติและดำเนินการ" : "ปฏิเสธ"} decision #${item.id}: ${item.action} ${item.target || "(ไม่มี target)"}?`,
-    )
-  )
-    return;
+  const twoPerson = (item.required_approvals || 1) > 1;
+  const what = `decision #${item.id}: ${item.action} ${item.target || "(ไม่มี target)"}`;
+  const ask =
+    verb === "reject"
+      ? `ปฏิเสธ ${what}?`
+      : twoPerson
+        ? `อนุมัติเป็นคนที่ ${(item.approvals || []).length + 1} สำหรับ ${what}?
+ครบ ${item.required_approvals} คนแล้วจะดำเนินการทันที`
+        : `อนุมัติและดำเนินการ ${what}?`;
+  if (!confirm(ask)) return;
+  if (!window.EdgeAuth?.isOperator()) return window.EdgeAuth?.login();
   button.disabled = true;
-  const opkey =
-    sessionStorage.opkey ||
-    prompt("ใส่ Operation Key เพื่ออนุญาตคำสั่งเปลี่ยนสถานะ:");
-  if (!opkey) {
-    button.disabled = false;
-    return;
-  }
-  sessionStorage.opkey = opkey;
   try {
     const result = await request(`/api/v1/decisions/${item.id}/${verb}`, {
       method: "POST",
-      headers: { "X-Operation-Key": opkey },
     });
     if (result.status === "failed")
       alert("ดำเนินการไม่สำเร็จ: " + JSON.stringify(result.result));
+    else if (result.status === "awaiting_second_approval")
+      alert(
+        `บันทึกการอนุมัติแล้ว (${result.approvals}/${result.required}) · รออีกคนอนุมัติด้วยบัญชีของตัวเอง`,
+      );
     await Promise.all([loadSummary(), loadPage()]);
   } catch (error) {
     alert("ดำเนินการไม่ได้: " + error.message);

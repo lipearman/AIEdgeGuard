@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import assets, knowledge
+from app import identity
 from app.config import settings
 from app.cpe import cpe_parts
 from app.integrations import db
@@ -266,9 +267,7 @@ async def assess(body):
                 json.dumps(report),
                 body.declared_by,
                 body.rationale,
-                "shared_operation_key"
-                if settings.operation_key
-                else "development_ungated",
+                identity.auth_label("development_ungated"),
                 body.request_id,
                 json.dumps(data),
             ),

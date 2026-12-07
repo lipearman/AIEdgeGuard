@@ -61,9 +61,24 @@ Analysis Agent proposes rate_limit
 | Operator CLI | `edge-ai/api/app/throttle_cli.py` |
 | Tests | `edge-ai/api/tests/test_rate_limit.py` |
 
+### Dashboard
+
+The **Containment** tab lists active throttles (IP, limit, time left, reason). **Remove** (responder role) deletes one and records a `remove_rate_limit` decision with the operator's name. See [Containment](containment.md).
+
+## Baseline measurement (2026-12-07)
+
+Data: 7,854 requests from the ai-edge-server gateway access log over 24 h (2026-12-06 03:17 to 2026-12-07 03:12 UTC). Client = rightmost `X-Forwarded-For` entry, else the TCP peer.
+
+| Client kind | Busiest 1 s | Busiest 10 s (average) |
+|---|---|---|
+| Real browsers and relays (Tailscale, public IPv6, llm-server relay) | 38 requests (a full dashboard load) | 56 requests (5.6 req/s) |
+| Rate-limit load tests run on 2026-12-07 | 626–716 requests | 1,000 requests (100 req/s), all over the limit got 429 |
+
+All 1,412 responses with status 429 came from those load tests or from the lab throttle test; no real client was limited.
+
+**Decision: keep 50 req/s, burst 200.** That is about 5× the busiest real second, and about 9× the busiest real 10 s. Some sources carry many users: the llm-server relay (`100.99.80.84`) and the Docker bridge (`172.30.42.1`) are each one bucket. So a tighter baseline would throttle groups of people, not single clients. Measure again when there is a week of real traffic; per-IP abuse is handled by the `rate_limit` action, not by lowering the baseline.
+
 ## What is still open
 
 - **Auto-execution is still off** (`DEFENSE_AUTO_EXECUTE=false`). Approved `rate_limit` proposals wait for an operator, like blocks.
-- **Rollback has no dashboard button:** it uses the TTL or the CLI above.
-- **Measurement:** the baseline numbers are a first setting. Tune them against measured traffic: an office behind one NAT shares one bucket.
-- **Roles and MFA** for approvers (Release 4, item 2) are not done.
+- **Measurement:** one day of traffic so far (above). Re-measure with a week of real traffic.
