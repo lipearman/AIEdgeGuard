@@ -279,6 +279,40 @@ for app, (url, docs_re) in api_apps.items():
             "service": f"aes-{app}",
         }
 
+# ---- ERPNext (moved from llm-server 2026-12-07) on Funnel :10000 ----------
+# Same paths llm-server's Caddy (main-gateway) sent to the ERPNext frontend.
+# /demo, /forgemind and the :10000 root stay on llm-server (relay-10000).
+s["aes-erpnext"] = {"loadBalancer": {"servers": [{"url": "http://erpnext-frontend:8080"}]}}
+ERP_PATHS = ["/assets", "/app", "/desk", "/api/method", "/api/resource", "/api/v2", "/files",
+             "/method", "/socket.io", "/login"]
+erp_rule = " || ".join(f"Path(`{p}`) || PathPrefix(`{p}/`)" for p in ERP_PATHS)
+erp_rule += " || Path(`/website_script.js`) || Path(`/favicon.ico`)"
+r["aes-erpnext"] = {
+    "entryPoints": ["funnelroot10000"],
+    "rule": f"{HOST} && ({erp_rule})",
+    "priority": 1000,
+    "middlewares": pub,
+    "service": "aes-erpnext",
+}
+# relative target: Traefik sees plain http behind Tailscale, so an absolute
+# ${1}/desk would send https visitors to http://
+m["aes-erpnext-to-desk"] = {"redirectRegex": {"regex": "^https?://[^/]+/erpnext/?$", "replacement": "/desk", "permanent": False}}
+m["aes-erpnext-strip"] = {"stripPrefix": {"prefixes": ["/erpnext"]}}
+r["aes-erpnext-entry"] = {
+    "entryPoints": ["funnelroot10000"],
+    "rule": f"{HOST} && (Path(`/erpnext`) || Path(`/erpnext/`))",
+    "priority": 1100,
+    "middlewares": pub + ["aes-erpnext-to-desk"],
+    "service": "aes-erpnext",
+}
+r["aes-erpnext-prefixed"] = {
+    "entryPoints": ["funnelroot10000"],
+    "rule": f"{HOST} && PathPrefix(`/erpnext/`)",
+    "priority": 1050,
+    "middlewares": pub + ["aes-erpnext-strip"],
+    "service": "aes-erpnext",
+}
+
 # ---- tailnet http :18791 (agent-os; was http://llm-server:18791) ----------
 s["aes-agent-os"] = {"loadBalancer": {"servers": [{"url": "http://agent-os-gateway:18791"}]}}
 r["aes-agent-os"] = {

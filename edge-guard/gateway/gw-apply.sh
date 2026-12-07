@@ -72,6 +72,9 @@ expect "443 /labs/juice/ needs auth"      '401'     -H "Host: $H" http://127.0.0
 expect "443 spoofed entry stays on 443 set" '200|30[1278]' -H "Host: $H" -H "X-AIEdge-Entry: 8080" http://127.0.0.1:18104/claimplus.html
 expect "10000 / (relay)"                    '200|30[1278]' -H "Host: $H" http://127.0.0.1:18101/
 expect "10000 /forgemind/ (relay)"          '200|30[1278]' -H "Host: $H" http://127.0.0.1:18101/forgemind/
+expect "10000 ERPNext /api/method/ping"     '200'     -H "Host: $H" http://127.0.0.1:18101/api/method/ping
+expect "10000 ERPNext /login"               '200'     -H "Host: $H" http://127.0.0.1:18101/login
+expect "10000 ERPNext /erpnext -> /desk"    '30[1278]' -H "Host: $H" http://127.0.0.1:18101/erpnext
 expect "8443 /AIEdgeGuard/health"           '200'     -H "Host: $H" http://127.0.0.1:18107/AIEdgeGuard/health
 expect "8443 /aiedge/ needs auth"           '401'     -H "Host: $H" http://127.0.0.1:18107/aiedge/health
 expect "8443 /demo/ (relay)"                '200|30[1278]' -H "Host: $H" http://127.0.0.1:18107/demo/
