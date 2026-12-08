@@ -57,6 +57,12 @@ LOCAL_RELAYS = {
     "13000": None,            # floodwatch web (its JS calls http://ai-edge-server:18000)
     "18000": None,            # floodwatch API + WebSocket
 }
+# Ports from LOCAL_RELAYS whose app has since moved to this server (Coolify).
+# Same entrypoint, CrowdSec and rate limit, but the router goes straight to
+# the container by its network alias instead of the llm-server relay.
+LOCAL_MOVED = {
+    "4566": "http://floci-demo:4566",  # Coolify service floci-demo on network aiedge-apps (2026-12-08)
+}
 for port in LOCAL_RELAYS:
     eps[f"local{port}"] = {"address": f":{port}"}
 # Gitea SSH: plain TCP passthrough (no HTTP, so no CrowdSec); llm-server's
@@ -184,13 +190,23 @@ r["relay-8444"] = {
     "service": "llm-relay",
 }
 
-# ---- tailnet http :14000 (AI Helpdesk; was http://llm-server:14000) -------
-r["relay-14000"] = {
+# ---- AI Helpdesk on ai-edge-server -------------------------------------
+r.pop("relay-14000", None)
+m.pop("relay-14000-headers", None)
+s["ai-helpdesk"] = {"loadBalancer": {"servers": [{"url": "http://ai-helpdesk-web:3000"}]}}
+r["tail14000-helpdesk"] = {
     "entryPoints": ["tail14000"],
     "rule": "PathPrefix(`/`)",
     "priority": 1,
-    "middlewares": pub + [relay_mw("relay-14000-headers", "14000", "llm-server")],
-    "service": "llm-relay",
+    "middlewares": pub,
+    "service": "ai-helpdesk",
+}
+r["local8080-helpdesk-vercel"] = {
+    "entryPoints": ["local8080"],
+    "rule": "Host(`llm-server-1.tail923b9a.ts.net`) && ClientIP(`100.108.200.6`) && (Path(`/api`) || PathPrefix(`/api/`))",
+    "priority": 1000,
+    "middlewares": ["gw-ratelimit-direct", *pub],
+    "service": "ai-helpdesk",
 }
 
 # ---- local :8080 (LAN / tailnet, same shape as llm-server:8080) ---------
@@ -405,6 +421,19 @@ for _cfg in m["crowdsec-no-appsec"]["plugin"].values():
     _cfg["crowdsecAppsecEnabled"] = False
 pub_binary = ["crowdsec-no-appsec", "public-clear-private-auth"]
 for port, host in LOCAL_RELAYS.items():
+    if port in LOCAL_MOVED:
+        # The input is the live config: drop the relay pieces this port had.
+        r.pop(f"relay-{port}", None)
+        m.pop(f"relay-{port}-headers", None)
+        s[f"aes-local{port}"] = {"loadBalancer": {"servers": [{"url": LOCAL_MOVED[port]}]}}
+        r[f"aes-local{port}"] = {
+            "entryPoints": [f"local{port}"],
+            "rule": "PathPrefix(`/`)",
+            "priority": 1,
+            "middlewares": list(pub_binary if port in BINARY_APIS else pub),
+            "service": f"aes-local{port}",
+        }
+        continue
     r[f"relay-{port}"] = {
         "entryPoints": [f"local{port}"],
         "rule": "PathPrefix(`/`)",
@@ -412,6 +441,50 @@ for port, host in LOCAL_RELAYS.items():
         "middlewares": (pub_binary if port in BINARY_APIS else pub) + [relay_mw(f"relay-{port}-headers", port, host)],
         "service": "llm-relay",
     }
+# ---- routes added by hand on the live gateway ---------------------------
+# paperless (Funnel :443, Coolify service paperless-demo) and n8n (port 5678,
+# Coolify app n8n) got their entrypoint, router and service straight in the
+# live config when they moved to this server, without CrowdSec. This script
+# does not build them (rule and service stay as they are live); it only makes
+# them pass CrowdSec, the throttle and the rate limit like every other route.
+# n8n has AppSec off: its editor posts workflows (JS code, SQL, shell commands,
+# HTML) and the CRS rules block those. IP reputation / bans still apply.
+HAND_ADDED = {
+    "aes-paperless-entry": pub,
+    "aes-paperless": pub,
+    "aes-paperless-gpt": pub,
+    "local5678": pub_binary,
+}
+HAND_ADDED_DIRECT_EPS = {"local5678"}  # published on all interfaces, no trusted X-Forwarded-For
+for _name, _mws in HAND_ADDED.items():
+    if _name in r:
+        r[_name]["middlewares"] = list(_mws)
+# n8n is reached by the network alias set in Coolify (General > Edit networking),
+# never by the container name: that carries the deploy time and changes at every deploy.
+if "n8n" in s:
+    s["n8n"]["loadBalancer"]["servers"] = [{"url": "http://n8n:5678"}]
+    # n8n webhooks, public on the Funnel so that Telegram can deliver bot updates:
+    # https://<host>/n8n/webhook/... -> n8n /webhook/... (n8n has WEBHOOK_URL=https://<host>/n8n/).
+    # Only POST, only the two webhook paths, only from Telegram's webhook ranges
+    # (https://core.telegram.org/bots/webhooks). The editor and /rest stay on :5678
+    # (LAN / tailnet). AppSec is off: chat messages are free text and a WAF block
+    # makes Telegram retry the same update for hours. A workflow with another
+    # webhook sender needs its address range added here.
+    TELEGRAM_HOOK_IPS = ["149.154.160.0/20", "91.108.4.0/22"]
+    m["aes-n8n-telegram-only"] = {"ipAllowList": {"sourceRange": TELEGRAM_HOOK_IPS, "ipStrategy": {"depth": 1}}}
+    m["aes-n8n-webhook-strip"] = {"stripPrefix": {"prefixes": ["/n8n"]}}
+    r["aes-n8n-webhook"] = {
+        "entryPoints": ["funnelroot443"],
+        "rule": f"{HOST} && Method(`POST`) && (PathPrefix(`/n8n/webhook/`) || PathPrefix(`/n8n/webhook-test/`))",
+        "priority": 1000,
+        "middlewares": pub_binary + ["aes-n8n-telegram-only", "aes-n8n-webhook-strip"],
+        "service": "n8n",
+    }
+# paperless (Coolify service paperless-demo, compose service "gateway") is reached by its
+# alias on network aiedge-apps, not by a host port: a published port is a way around
+# this gateway (it was 0.0.0.0:18201 until 2026-12-08).
+if "paperless-gateway" in s:
+    s["paperless-gateway"]["loadBalancer"]["servers"] = [{"url": "http://paperless-gateway:8080"}]
 cfg["tcp"] = {
     "routers": {"gitea-ssh-2322": {"entryPoints": ["tcp2322"], "rule": "HostSNI(`*`)", "service": "gitea-ssh-2322"}},
     "services": {"gitea-ssh-2322": {"loadBalancer": {"servers": [{"address": "100.99.80.84:2322"}]}}},
@@ -449,7 +522,7 @@ r["aes-throttle-auth"] = {
     "observability": {"accessLogs": False},
 }
 XFF_EPS = {n for n, e in eps.items() if e.get("forwardedHeaders") and n != "throttleauth"}
-DIRECT_EPS = {"local8080", "pilot"} | {f"local{p}" for p in LOCAL_RELAYS}
+DIRECT_EPS = {"local8080", "pilot"} | {f"local{p}" for p in LOCAL_RELAYS} | HAND_ADDED_DIRECT_EPS
 CROWDSEC = ("crowdsec", "crowdsec-no-appsec")
 OURS = {"edge-throttle", "gw-ratelimit-xff", "gw-ratelimit-direct", "gw-ratelimit-direct-bulk"}
 limited = skipped = 0
@@ -473,6 +546,37 @@ for name, rt in r.items():
     rt["middlewares"] = [rl] + mws[: i + 1] + ["edge-throttle"] + mws[i + 1:]
     limited += 1
 print(f"rate limit: {limited} routers limited, {skipped} private routers left alone")
+
+def add_agents_office(http):
+    routers, middlewares, services = (http[key] for key in ("routers", "middlewares", "services"))
+    services["agents-office"] = {"loadBalancer": {"servers": [{"url": "http://agents-office-web:4520"}]}}
+    middlewares["agents-office-strip"] = {"stripPrefix": {"prefixes": ["/agentsoffice"]}}
+    middlewares["agents-office-entry"] = {"redirectRegex": {
+        "regex": r"^(https?://[^/]+)/agentsoffice/?$",
+        "replacement": "/agentsoffice/command-centre-v2.html",
+    }}
+    mappings = [("relay-443", "funnel"), ("local8080-other", "local")]
+    for base, suffix in mappings:
+        if base not in routers:
+            continue
+        parent = routers[base]
+        protections = [m for m in parent["middlewares"] if not m.startswith("relay-")]
+        host = "Host(`ai-edge-server.tail923b9a.ts.net`) && " if suffix == "funnel" else ""
+        routers[f"agents-office-{suffix}-entry"] = {
+            "entryPoints": parent["entryPoints"],
+            "rule": host + "(Path(`/agentsoffice`) || Path(`/agentsoffice/`))",
+            "priority": 1001,
+            "middlewares": protections + ["agents-office-entry"],
+            "service": "agents-office",
+        }
+        routers[f"agents-office-{suffix}"] = {
+            "entryPoints": parent["entryPoints"], "rule": host + "PathPrefix(`/agentsoffice/`)",
+            "priority": 1000, "middlewares": protections + ["agents-office-strip"],
+            "service": "agents-office",
+        }
+
+
+add_agents_office(http)
 
 dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
 open(f"{out_dir}/traefik.yaml.new", "w", encoding="utf-8").write(dump(st))

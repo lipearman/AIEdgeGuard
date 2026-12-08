@@ -13,7 +13,7 @@ ORIG_R=$(ls -t $W/routes.yaml.orig-* | head -1)
 IMAGE=$(docker inspect $GW -f '{{.Config.Image}}')
 # Ports relayed to apps that stay on llm-server (must match LOCAL_RELAYS in gw-gen.py)
 # plus Gitea SSH; published on all interfaces like :8080.
-LOCAL_PORTS="4566 8888 3001 3300 4310 5173 8125 8200 8400 8766 15173 16101 18880 13000 18000 2322"
+LOCAL_PORTS="5678 4566 8888 3001 3300 4310 5173 8125 8200 8400 8766 15173 16101 18880 13000 18000 2322"
 PUB=""; for p in $LOCAL_PORTS; do PUB="$PUB -p $p:$p"; done
 echo "== $(date -Is) apply; image=$IMAGE backups=$ORIG_T $ORIG_R"
 
@@ -94,10 +94,12 @@ expect "8443 /aiedge/ needs auth"           '401'     -H "Host: $H" http://127.0
 expect "8443 /demo/ (relay)"                '200|30[1278]' -H "Host: $H" http://127.0.0.1:18107/demo/
 expect "8445 private needs login"           '401'     -H "Host: $H" http://127.0.0.1:18105/AIEdgeGuard/
 expect "8080 short host -> CVAT (relay)"    '200'     -H "Host: ai-edge-server" http://127.0.0.1:8080/
-expect "8080 other host -> agents-office"   '200'     -H "Host: 100.69.7.7" http://127.0.0.1:8080/
+# agents-office moved from llm-server to Coolify on 2026-12-08: it is under /agentsoffice/ now, and
+# "/" with a host name other than ai-edge-server has nothing behind it any more (502 from the relay).
+expect "8080 /agentsoffice/ (local, Coolify)"   '200|30[1278]' -H "Host: 100.69.7.7" http://127.0.0.1:8080/agentsoffice/
 expect "8080 /MetaTreader/ (relay)"         '200|401' -H "Host: 100.69.7.7" http://127.0.0.1:8080/MetaTreader/
 expect "8447 call center (relay)"           '200|30[1278]' -H "Host: $H" http://127.0.0.1:18109/
-expect "14000 helpdesk (relay)"             '200'     -H "Host: ai-edge-server:14000" http://127.0.0.1:18110/
+expect "14000 helpdesk"                     '200'     -H "Host: ai-edge-server:14000" http://127.0.0.1:18110/api/health
 expect "443 /claimplus/api/health (local app)" '200'   -H "Host: $H" http://127.0.0.1:18104/claimplus/api/health
 expect "443 /claimplus -> /claimplus/docs"  '30[1278]' -H "Host: $H" http://127.0.0.1:18104/claimplus
 expect "443 /sarentour/health (local app)"  '200'     -H "Host: $H" http://127.0.0.1:18104/sarentour/health
@@ -105,7 +107,7 @@ expect "443 /sarentour.html (portal relay)" '200'     -H "Host: $H" http://127.0
 expect "18791 agent-os healthz (local app)" '200'     -H "Host: ai-edge-server:18791" http://127.0.0.1:18111/healthz
 expect "8080 /AIEdgeGuard/health (local API)" '200'    -H "Host: 100.69.7.7" http://127.0.0.1:8080/AIEdgeGuard/health
 expect "8080 /aiedge/ needs auth (local API)" '401'    -H "Host: 100.69.7.7" http://127.0.0.1:8080/aiedge/health
-expect "4566 floci (relay)"                 '200'     -H "Host: ai-edge-server:4566" http://127.0.0.1:4566/
+expect "4566 floci (local, Coolify)"        '200'     -H "Host: ai-edge-server:4566" http://127.0.0.1:4566/
 expect "8888 car-damage (relay, needs auth)" '401'    -H "Host: ai-edge-server:8888" http://127.0.0.1:8888/
 expect "3001 LUNAR (relay)"                 '200'     -H "Host: ai-edge-server:3001" http://127.0.0.1:3001/
 expect "3300 Gitea (relay)"                 '200'     -H "Host: ai-edge-server:3300" http://127.0.0.1:3300/
@@ -124,6 +126,25 @@ BIN=$(mktemp); head -c 100000 /dev/urandom > "$BIN"
 expect "8888 binary POST passes WAF (401)"  '401'     -H "Host: ai-edge-server:8888" --data-binary @"$BIN" http://127.0.0.1:8888/predict
 expect "4566 binary PUT passes WAF (404)"   '404'     -H "Host: ai-edge-server:4566" -X PUT --data-binary @"$BIN" http://127.0.0.1:4566/aiedge-probe-nonexistent/x.bin
 rm -f "$BIN"
+# paperless (Funnel :443) and n8n (:5678) were added to the live config by hand (HAND_ADDED in
+# gw-gen.py), so they are checked only where those routers exist. The 403 is CrowdSec's WAF.
+if grep -q '^    aes-paperless:' "$W/routes.yaml.new"; then
+  expect "443 /paperless/ (local, Coolify)"   '200|30[1278]' -H "Host: $H" http://127.0.0.1:18104/paperless/
+  expect "443 /paperless-gpt/ needs auth"     '401'     -H "Host: $H" http://127.0.0.1:18104/paperless-gpt/
+  expect "443 /paperless/ attack blocked by WAF" '403'  -H "Host: $H" "http://127.0.0.1:18104/paperless/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--"
+fi
+if grep -q '^    local5678:' "$W/routes.yaml.new"; then
+  expect "5678 n8n (local, Coolify)"          '200'     -H "Host: ai-edge-server:5678" http://127.0.0.1:5678/
+  expect "5678 n8n workflow JSON passes WAF"  '401|404' -H "Host: ai-edge-server:5678" -H "Content-Type: application/json" -d '{"jsCode":"require(\"child_process\").execSync(\"cat /etc/passwd\")","query":"SELECT 1 OR 1=1; DROP TABLE t"}' http://127.0.0.1:5678/rest/aiedge-probe
+  if grep -q '^    aes-n8n-webhook:' "$W/routes.yaml.new"; then
+    # 149.154.160.10 is inside Telegram's webhook range; n8n answers 404 for a webhook nobody registered.
+    NW=http://127.0.0.1:18104/n8n/webhook/gw-apply-probe
+    expect "443 n8n webhook, Telegram IP (unknown hook)" '404' -X POST -H "Host: $H" -H "X-Forwarded-For: 149.154.160.10" -H "Content-Type: application/json" -d '{"message":{"text":"<script>alert(1)</script> SELECT 1 OR 1=1"}}' $NW
+    expect "443 n8n webhook, other IP refused"  '403'     -X POST -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" -H "Content-Type: application/json" -d '{}' $NW
+    expect "443 n8n editor /n8n/ not routed"    '404'     -H "Host: $H" -H "X-Forwarded-For: 149.154.160.10" http://127.0.0.1:18104/n8n/
+    expect "443 n8n /n8n/rest/login not routed" '404'     -X POST -H "Host: $H" -H "X-Forwarded-For: 149.154.160.10" http://127.0.0.1:18104/n8n/rest/login
+  fi
+fi
 ssh2322=$(timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2322; head -c 7 <&3' 2>/dev/null)
 printf '%-44s %s (want SSH-2.0)\n' "2322 Gitea SSH (tcp)" "$ssh2322"; [ "$ssh2322" = "SSH-2.0" ] || FAIL="$FAIL ssh2322"
 if [ "$(docker inspect -f '{{.State.Running}}' portainer 2>/dev/null)" = true ]; then

@@ -61,7 +61,26 @@ tailscale serve --bg --https=8448 http://127.0.0.1:8000    # direct
 tailscale serve --bg --https=8448 http://127.0.0.1:18113   # back through the gateway
 ```
 
+## n8n: public webhooks
+
+n8n (Coolify app `n8n`) is reached on port 5678 from the LAN and the tailnet. Its webhooks are public, so that Telegram can deliver bot updates:
+
+| | |
+|---|---|
+| Public URL | `POST https://ai-edge-server.tail923b9a.ts.net/n8n/webhook/...` (also `/n8n/webhook-test/...`) |
+| Router | `aes-n8n-webhook` on `funnelroot443`, priority 1000 |
+| Target | `http://n8n:5678` (service `n8n`), with `/n8n` stripped |
+| Protection | rate limit, CrowdSec without AppSec, the throttle, then `aes-n8n-telegram-only` (Telegram's webhook IP ranges) |
+
+- **n8n needs `WEBHOOK_URL=https://ai-edge-server.tail923b9a.ts.net/n8n/`** (Coolify > Environment Variables), or it registers `http://localhost:5678` with Telegram and the trigger fails.
+- **AppSec is off on this router.** Chat messages are free text; a WAF block makes Telegram retry the same update for hours.
+- **Another webhook sender** (not Telegram) gets 403 until its address range is in `TELEGRAM_HOOK_IPS` in `gw-gen.py`.
+- The editor and `/rest` are not routed publicly: `/n8n/` and `/n8n/rest/login` answer 404.
+
 ## Not in this folder
 
 - **Secrets:** the basic-auth middlewares (`secrets/llm-auth-middlewares.json`), the CrowdSec bouncer key (inside the live `routes.yaml`) and the generated `*.new` / `*.orig-*` files stay on ai-edge-server. Never commit them.
+- **A relayed port whose app moved to ai-edge-server:** keep it in `LOCAL_RELAYS` (the gateway still publishes the port) and add it to `LOCAL_MOVED` in `gw-gen.py` with the container's network alias. The router `aes-local<port>` then goes to the container with the same CrowdSec and rate limit; the relay router and its header middleware are dropped. Port 4566 (floci-demo, Coolify service on network `aiedge-apps`) is the first one.
+- **Routes added by hand on the live gateway:** paperless (`aes-paperless-entry`, `aes-paperless`, `aes-paperless-gpt` on `funnelroot443`) and n8n (`local5678`, entrypoint `:5678`) are not built by `gw-gen.py`; their rule and service come from the live config. `HAND_ADDED` in `gw-gen.py` gives them CrowdSec, the throttle and the rate limit, so a route cannot stay outside CrowdSec. paperless keeps the full WAF (document uploads pass it). n8n uses `crowdsec-no-appsec`, because its editor posts workflows with code, SQL and shell commands, which the WAF blocks. `gw-apply.sh` checks both, and only where the routers exist. A new hand-added route needs a line in `HAND_ADDED`. The n8n service goes to `http://n8n:5678`, the network alias set in Coolify, and `gw-gen.py` keeps it there: a container name from Coolify carries the deploy time and changes at every deploy.
+- **paperless has no host port.** Its Caddy container (Coolify service `paperless-demo`, compose service `gateway`) has the alias `paperless-gateway` on network `aiedge-apps`, and the gateway service `paperless-gateway` goes to `http://paperless-gateway:8080`; `gw-gen.py` keeps it there. Until 2026-12-08 it was published on `0.0.0.0:18201`, a way around the gateway. A Coolify compose service gets its alias the same way: `networks: {aiedge-apps: {aliases: [<name>]}}` on the service, `networks: {aiedge-apps: {external: true}}` at the top level, and no `ports:`.
 - **Adding a relayed port:** put it in `LOCAL_RELAYS` in `gw-gen.py` and in `LOCAL_PORTS` in `gw-apply.sh`. Then add a relay router in `llm-server-relay.yml` and a block rule in the llm-server firewall group `AIEdgeGuard lock`.
