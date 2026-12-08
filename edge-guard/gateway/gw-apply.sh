@@ -46,15 +46,16 @@ docker run -d --name $GW --restart unless-stopped \
   -v aiedge-gateway-traefik-logs:/var/log/traefik \
   --network aiedge-gateway_ingress \
   -p 127.0.0.1:18104:8092 -p 127.0.0.1:18105:8093 -p 127.0.0.1:18106:8094 \
-  -p 127.0.0.1:18101:8091 -p 127.0.0.1:18107:8095 -p 127.0.0.1:18108:8096 -p 127.0.0.1:18109:8097 -p 127.0.0.1:18110:8098 -p 127.0.0.1:18111:8099 -p 127.0.0.1:18112:8101 \
+  -p 127.0.0.1:18101:8091 -p 127.0.0.1:18107:8095 -p 127.0.0.1:18108:8096 -p 127.0.0.1:18109:8097 -p 127.0.0.1:18110:8098 -p 127.0.0.1:18111:8099 -p 127.0.0.1:18112:8101   -p 127.0.0.1:18113:8102 -p 127.0.0.1:18114:8103 -p 127.0.0.1:18115:8104 -p 127.0.0.1:18116:8105 \
   -p 8080:8080 $PUB \
   "$IMAGE" --configFile=/etc/traefik/runtime/traefik.yaml >/dev/null || rollback "docker run failed"
 docker network connect aiedge-stage_stage $GW || rollback "net stage"
 # -1: published ports must keep using the ingress network, or CrowdSec sees
 # every visitor as the aiedge-apps bridge gateway instead of the real IP.
 docker network connect --gw-priority -1 aiedge-apps $GW || rollback "net apps"
-# Coolify (when installed on this host): the gateway joins its network only to
-# reach the GitHub webhook endpoint (aes-coolify-github-webhook in gw-gen.py).
+# Coolify (when installed on this host): the gateway joins its network to reach
+# Coolify itself (UI, realtime, terminal, GitHub webhook) and the apps Coolify
+# runs, by their network aliases (see gw-gen.py).
 HAS_COOLIFY=""
 if docker network inspect coolify >/dev/null 2>&1 && docker inspect coolify >/dev/null 2>&1; then
   HAS_COOLIFY=1
@@ -133,6 +134,18 @@ if [ -n "$HAS_COOLIFY" ]; then
   expect "443 Coolify webhook, other IP refused"  '403' -X POST -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" -H "Content-Type: application/json" -d '{}' $WH
   expect "443 Coolify webhook, GET not routed"    '404' -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" $WH
   expect "443 Coolify UI /login not routed"       '404' -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" http://127.0.0.1:18104/login
+  # Tailnet side (tailscale serve :8448/:6001/:6002 -> 18113/18114/18115).
+  # Realtime answers 400 to a websocket handshake with an unknown app key; a
+  # missing route would be Traefik's 404.
+  expect "8448 Coolify UI /login"                 '200' -H "Host: $H:8448" http://127.0.0.1:18113/login
+  expect "6001 Coolify realtime (websocket)"      '400' --max-time 5 -H "Host: $H:6001" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: SGVsbG8sIHdvcmxkIQ==" http://127.0.0.1:18114/app/gw-apply-probe
+  expect "6002 Coolify terminal /ready"           '200' -H "Host: $H:6002" http://127.0.0.1:18115/ready
+  if docker ps --format '{{.Names}}' | grep -q '^ryumojujjjvx3mfgtlb0hemv-'; then
+    expect "8450 coolify-autodeploy-test"         '200' -H "Host: $H:8450" http://127.0.0.1:18116/
+  else
+    printf '%-44s %s
+' "8450 coolify-autodeploy-test" "skipped (the app is not running)"
+  fi
 fi
 pilot=$(docker run --rm --network aiedge-apps curlimages/curl:latest -s -o /dev/null -w '%{http_code}' -H 'Host: juicelab.lab.local' http://$GW:80/ 2>/dev/null || echo skip)
 echo "pilot juicelab.lab.local                     $pilot (want 200)"

@@ -30,6 +30,10 @@ for name, addr in {
     "tail14000": ":8098",
     "tail18791": ":8099",
     "tail8444": ":8101",
+    "tail8448": ":8102",   # Coolify UI
+    "tail6001": ":8103",   # Coolify realtime (websocket)
+    "tail6002": ":8104",   # Coolify terminal (websocket)
+    "tail8450": ":8105",   # coolify-autodeploy-test
 }.items():
     eps[name] = {"address": addr, "forwardedHeaders": dict(trusted)}
 eps["local8080"] = {"address": ":8080"}
@@ -328,10 +332,10 @@ r["aes-erpnext-prefixed"] = {
 }
 
 # ---- Coolify: GitHub webhook only (auto-deploy) on Funnel :443 ------------
-# Coolify's UI and API stay tailnet-only (tailscale serve :8448). GitHub has to
-# reach exactly one endpoint to announce a push, so only that path and method
-# are routed. Coolify checks the X-Hub-Signature-256 HMAC itself; the allowlist
-# keeps everyone except GitHub's webhook senders away from it.
+# Coolify's UI and API stay tailnet-only (see "Coolify on the tailnet" below).
+# GitHub has to reach exactly one endpoint to announce a push, so only that path
+# and method are routed. Coolify checks the X-Hub-Signature-256 HMAC itself; the
+# allowlist keeps everyone except GitHub's webhook senders away from it.
 # Ranges: "hooks" in https://api.github.com/meta (read 2026-12-08). GitHub
 # changes them rarely; if deliveries start failing with 403, refresh this list.
 GITHUB_HOOK_IPS = ["192.30.252.0/22", "185.199.108.0/22", "140.82.112.0/20", "143.55.64.0/20",
@@ -346,6 +350,36 @@ r["aes-coolify-github-webhook"] = {
     "priority": 1000,
     "middlewares": pub + ["aes-coolify-github-only"],
     "service": "aes-coolify",
+}
+
+# ---- Coolify on the tailnet (UI :8448, realtime :6001, terminal :6002) -----
+# tailscale serve --https=<port> -> 127.0.0.1:1811x -> the entrypoints above, so
+# the admin UI gets the same rate limit, IP bans, throttle and access log as
+# every other route. The browser opens the two websocket ports by number
+# (PUSHER_PORT, terminal), so they keep their numbers on the tailnet side.
+# AppSec is off here on purpose: the UI posts shell commands, compose files and
+# env files, which the CRS rules score as attacks. IP reputation still applies.
+no_waf = ["crowdsec-no-appsec", "public-clear-private-auth"]  # defined with the local relays below
+for ep, name, port in (("tail8448", "aes-coolify", 8080),
+                       ("tail6001", "aes-coolify-realtime", 6001),
+                       ("tail6002", "aes-coolify-terminal", 6002)):
+    s[name] = {"loadBalancer": {"servers": [{"url": f"http://coolify:{port}"}]}}
+    r[f"{ep}-coolify"] = {
+        "entryPoints": [ep],
+        "rule": f"{HOST} && PathPrefix(`/`)",
+        "priority": 1,
+        "middlewares": list(no_waf),
+        "service": name,
+    }
+# A Coolify app reaches the gateway by its network alias (General > Network
+# aliases in Coolify), never by a host port mapping.
+s["aes-coolify-autodeploy-test"] = {"loadBalancer": {"servers": [{"url": "http://coolify-autodeploy-test:80"}]}}
+r["tail8450-autodeploy-test"] = {
+    "entryPoints": ["tail8450"],
+    "rule": f"{HOST} && PathPrefix(`/`)",
+    "priority": 1,
+    "middlewares": list(pub),
+    "service": "aes-coolify-autodeploy-test",
 }
 
 # ---- tailnet http :18791 (agent-os; was http://llm-server:18791) ----------
