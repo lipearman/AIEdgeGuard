@@ -1,0 +1,17 @@
+**
+!api
+!api/Dockerfile
+!api/requirements.txt
+!api/app/
+!api/app/**
+api/app/**/__pycache__/
+api/app/static/order-flow/
+!order-flow
+!order-flow/package.json
+!order-flow/package-lock.json
+!order-flow/index.html
+!order-flow/tsconfig.json
+!order-flow/vite.config.ts
+!order-flow/LICENSE
+!order-flow/src/
+!order-flow/src/**

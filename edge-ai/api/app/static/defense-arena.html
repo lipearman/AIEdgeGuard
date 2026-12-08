@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EdgeGuard | Cyber Defense Arena</title>
+    <link rel="stylesheet" href="static/defense-arena.css?v=11" />
+    <script src="static/defense-arena-scene.js?v=9" defer></script>
+    <script src="static/defense-arena.js?v=10" defer></script>
+  </head>
+  <body>
+    <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="icon-requests" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5L2 8Zm0 5 10 5 10-5M2 18l10 5 10-5"/></symbol>
+      <symbol id="icon-waf" viewBox="0 0 24 24"><path d="M12 2c3 2 6 3 9 3v6c0 5-4 8-9 11-5-3-9-6-9-11V5c3 0 6-1 9-3Z"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+      <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 2c3 2 6 3 9 3v6c0 5-4 8-9 11-5-3-9-6-9-11V5c3 0 6-1 9-3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+      <symbol id="icon-network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10.5 8-4 7m7-7 4 7M8 18h8"/></symbol>
+      <symbol id="icon-host" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="1"/><path d="M1 21h22"/></symbol>
+      <symbol id="icon-alert" viewBox="0 0 24 24"><path d="m11 3-9 16a1 1 0 0 0 1 1.5h18a1 1 0 0 0 1-1.5L13 3a1.1 1.1 0 0 0-2 0Z"/><path d="M12 9v4m0 3h.01"/></symbol>
+      <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="3"/></symbol>
+      <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"/></symbol>
+      <symbol id="icon-spark" viewBox="0 0 24 24"><path d="M12 3v4m0 10v4M3 12h4m10 0h4m-9-4 1.5 2.5L16 12l-2.5 1.5L12 16l-1.5-2.5L8 12l2.5-1.5L12 8Z"/></symbol>
+    </svg>
+    <main>
+      <header>
+        <a class="brand" href="mission" aria-label="EdgeGuard Mission Control">
+          <div class="mark" aria-hidden="true">⬡</div>
+          <div>
+            <strong>EDGE<span class="cyan">GUARD</span></strong>
+            <small>LOCAL AI CYBER DEFENSE / INTERACTIVE ARENA</small>
+          </div>
+        </a>
+        <a class="comparison-link" href="project-comparison">Project Comparison ↗</a>
+        <div class="status" id="connection" data-state="pending" role="status">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="connectionLabel">CONNECTING</span>
+          <span class="demo">READ-ONLY VIEW</span>
+        </div>
+      </header>
+      <section class="arena-slot" aria-label="Defense Arena">
+        <div class="arena trace-frame">
+          <img class="art" src="static/media/defense-arena.webp" width="1672" height="941"
+               alt="Illustration of a Blue Team robot shielding EdgeGuard from a Red Team robot" />
+          <canvas id="fx" aria-hidden="true"></canvas>
+          <div class="scene-label">
+            <span class="dot" aria-hidden="true"></span><span>SIMULATION</span>
+          </div>
+          <div id="impactLabel" class="impact-label" aria-hidden="true"></div>
+        </div>
+      </section>
+      <div class="arena-toolbar">
+        <div class="scene-controls" role="group" aria-label="Simulation controls">
+          <button type="button" id="scenePlayback" aria-controls="fx">
+            <svg class="icon" aria-hidden="true"><use href="#icon-pause" /></svg><span>Pause animation</span>
+          </button>
+          <button type="button" id="shieldEffects" aria-pressed="true" aria-controls="fx">
+            <svg class="icon" aria-hidden="true"><use href="#icon-spark" /></svg>Shield effects
+          </button>
+        </div>
+        <div class="event-filters" id="eventFilters" role="group" aria-label="Filter recent events by layer">
+          <button type="button" data-layer="all" aria-pressed="true" aria-controls="logs">All layers</button>
+          <button type="button" data-layer="http" aria-pressed="false" aria-controls="logs">HTTP-WAF</button>
+          <button type="button" data-layer="ids" aria-pressed="false" aria-controls="logs">Network-IDS</button>
+          <button type="button" data-layer="edr" aria-pressed="false" aria-controls="logs">Host-EDR</button>
+        </div>
+      </div>
+      <section class="metrics" aria-label="Telemetry counts in the last hour">
+        <span class="metrics-window">Last hour</span>
+        <div class="metric cyan"><svg class="icon" aria-hidden="true"><use href="#icon-requests" /></svg><div><span>Observed requests</span><strong id="requests">—</strong></div></div>
+        <div class="metric rose"><svg class="icon" aria-hidden="true"><use href="#icon-waf" /></svg><div><span>WAF blocks</span><strong id="waf_block">—</strong></div></div>
+        <div class="metric amber"><svg class="icon" aria-hidden="true"><use href="#icon-alert" /></svg><div><span>Network alerts</span><strong id="ids">—</strong></div></div>
+        <div class="metric violet"><svg class="icon" aria-hidden="true"><use href="#icon-alert" /></svg><div><span>Host alerts</span><strong id="edr">—</strong></div></div>
+      </section>
+      <div class="bottom">
+        <section class="panel trace-frame" aria-labelledby="defenseLayers">
+          <div class="panelhead"><h2 id="defenseLayers">Defense layers</h2></div>
+          <div class="layer" data-sensor="http_waf" data-state="pending">
+            <svg class="icon" aria-hidden="true"><use href="#icon-shield" /></svg><div><b>HTTP-WAF</b><small>CrowdSec AppSec</small></div><span class="state">CHECKING</span>
+          </div>
+          <div class="layer" data-sensor="network_ids" data-state="pending">
+            <svg class="icon" aria-hidden="true"><use href="#icon-network" /></svg><div><b>Network-IDS</b><small>Suricata</small></div><span class="state">CHECKING</span>
+          </div>
+          <div class="layer" data-sensor="host_edr" data-state="pending">
+            <svg class="icon" aria-hidden="true"><use href="#icon-host" /></svg><div><b>Host-EDR</b><small>Wazuh</small></div><span class="state">CHECKING</span>
+          </div>
+        </section>
+        <section class="panel trace-frame" aria-labelledby="recentEvents">
+          <div class="panelhead"><h2 id="recentEvents">Recent events</h2></div>
+          <div class="event-scroll" tabindex="0" role="region" aria-labelledby="recentEvents">
+            <table class="event-table" aria-labelledby="recentEvents">
+              <thead><tr><th scope="col">UTC</th><th scope="col">Layer</th><th scope="col">Outcome</th></tr></thead>
+              <tbody id="logs"><tr><td class="empty" colspan="3">Waiting for telemetry…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      <p class="foot" lang="th">ฉากหุ่นยนต์เล่นเหตุการณ์จำลองวนอัตโนมัติ ตัวเลข สถานะเซ็นเซอร์ และรายการเหตุการณ์ด้านล่างมาจากข้อมูลระบบจริง</p>
+      <p class="foot muted" id="summaryStatus" role="status"></p>
+    </main>
+  </body>
+</html>

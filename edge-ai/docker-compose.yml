@@ -13,7 +13,9 @@
 
 services:
   api:
-    build: ./api
+    build:
+      context: .
+      dockerfile: api/Dockerfile
     container_name: edge-ai-api
     group_add:
       - "999" # read-only Wazuh alert files (uid/gid 999 in the manager image)

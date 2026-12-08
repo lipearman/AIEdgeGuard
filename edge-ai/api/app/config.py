@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     request_max_rows: int = 100000
     request_retention_days: int = 7
 
+    # Project Comparison only requests fixed routes registered by an administrator.
+    comparison_projects_json: str = "[]"
+    comparison_autobot_url: str = ""
+
     intelligence_enabled: bool = True  # public catalog sync: KEV/DROP daily, ATT&CK weekly; NVD/EPSS on demand
 
     # --- Host isolation (Wazuh active response; see docs/containment.md) ---

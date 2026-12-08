@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>EdgeGuard · Project Comparison</title>
+  <link rel="stylesheet" href="static/project-comparison.css?v=2">
+  <link rel="stylesheet" href="static/auth.css?v=20261207-accounts">
+  <script defer src="static/auth.js?v=20261207-accounts"></script>
+  <script defer src="static/project-comparison.js?v=6"></script>
+</head>
+<body>
+<main>
+  <nav class="top" aria-label="EdgeGuard">
+    <a class="brand" href="mission"><svg viewBox="0 0 24 26" aria-hidden="true"><path d="M12 2 22 6v6c0 5-4 9-10 12C6 21 2 17 2 12V6z"/><path d="m7 13 3 3 7-7"/></svg>LACD <strong>EdgeGuard</strong></a>
+    <div class="right"><a href="defense-arena">Defense Arena</a><span class="header-tools"></span></div>
+  </nav>
+  <header class="heading">
+    <div><h1>Project Comparison</h1><p>เทียบผลของแอป Docker เดียวกันผ่าน Direct และ Protected</p></div>
+    <div class="controls">
+      <button id="openImport" type="button" disabled>บันทึกผลรายงาน Red Team</button>
+      <button id="run" class="primary" type="button" disabled>ตรวจ HTTP ปกติ</button>
+    </div>
+  </header>
+  <section class="context" aria-label="เลือกรอบประเมิน">
+    <label>โปรเจกต์ Docker<select id="projects" disabled><option>กำลังโหลด…</option></select></label>
+    <label>Environment<output id="environment">—</output></label>
+    <label>App version<output id="version">—</output></label>
+    <label>รอบประเมิน
+      <span class="history-controls">
+        <button id="previous" aria-label="หน้าก่อนหน้า" type="button" disabled>‹</button>
+        <select id="runs" disabled><option>—</option></select>
+        <button id="next" aria-label="หน้าถัดไป" type="button" disabled>›</button>
+      </span>
+    </label>
+  </section>
+  <p id="status" class="status-line" role="status"></p>
+  <section class="summary" aria-label="สรุปรอบ">
+    <p><strong id="case">ยังไม่ได้เลือกรอบ</strong> <span id="date"></span></p>
+    <span class="chip" id="verdict">ยังไม่มีผลเทียบ</span>
+  </section>
+  <div class="pair">
+    <section class="card direct" id="direct">
+      <div class="result-top"><h2 class="eyebrow">Direct</h2><span class="source"></span></div>
+      <div class="route"><span>เครือข่าย Docker ภายใน</span> → <span>แอป Docker</span></div>
+      <div class="stats"><div><small>HTTP status</small><b data-field="status">—</b></div><div><small>Latency</small><b data-field="latency">—</b></div><div><small>ผลที่บันทึก</small><b class="status-detail" data-field="outcome">—</b></div></div>
+      <p data-field="reference"></p>
+    </section>
+    <section class="card protected" id="protected">
+      <div class="result-top"><h2 class="eyebrow">Protected</h2><span class="source"></span></div>
+      <div class="route"><span>Traefik</span> → <span>CrowdSec AppSec</span> → <span>แอป Docker</span></div>
+      <div class="stats"><div><small>HTTP status</small><b data-field="status">—</b></div><div><small>Latency</small><b data-field="latency">—</b></div><div><small>ผลที่บันทึก</small><b class="status-detail" data-field="outcome">—</b></div></div>
+      <p data-field="reference"></p>
+    </section>
+  </div>
+  <section class="evidence baseline" aria-labelledby="baselineTitle">
+    <div class="section-head"><h2 id="baselineTitle">เทียบก่อน–หลัง</h2>
+      <button type="button" id="compareBaseline" disabled>เลือกรอบก่อนหน้า</button>
+    </div>
+    <label for="baselineRun" hidden id="baselineLabel">รอบก่อนหน้า</label>
+    <select id="baselineRun" hidden></select>
+    <button type="button" id="olderBaselines" hidden>โหลดรอบก่อนหน้าเพิ่ม</button>
+    <p id="baselineStatus" class="status-line" role="status"></p>
+    <div class="event-table" id="baselineResults" hidden>
+      <table aria-labelledby="baselineTitle">
+        <thead><tr><th scope="col">เส้นทาง</th><th scope="col">ผลก่อนหน้า</th><th scope="col">ผลรอบนี้</th><th scope="col">ส่วนต่างเวลา</th></tr></thead>
+        <tbody id="baselineRows"></tbody>
+      </table>
+    </div>
+  </section>
+  <div class="bottom">
+    <section class="evidence">
+      <div class="section-head"><h2>หลักฐานต้นทาง</h2><span>UTC</span></div>
+      <div class="event-table">
+        <table>
+          <thead><tr><th scope="col">เวลา</th><th scope="col">เส้นทาง</th><th scope="col">แหล่งข้อมูล</th><th scope="col">ผลที่บันทึก</th></tr></thead>
+          <tbody id="evidence"></tbody>
+        </table>
+      </div>
+      <p id="evidenceStatus" class="status-line"></p>
+    </section>
+    <section class="autobot">
+      <div class="section-head"><h2>AutoBot · Blue Team</h2><span class="chip">อ่านอย่างเดียว</span></div>
+      <p>สรุปหลักฐานที่จับคู่ได้และแยกเหตุการณ์ที่ยังต้องตรวจสอบ</p>
+      <button type="button" id="review" disabled>ตรวจหลักฐานด้วย AutoBot</button>
+      <button type="button" id="history" disabled>ประวัติการวิเคราะห์</button>
+      <p id="reviewResult" class="status-line" role="status"></p>
+      <div id="modelReview" hidden>
+        <h3>ผลวิเคราะห์จาก llm-server</h3>
+        <p id="reviewSaved"></p>
+        <p id="reviewModel"></p>
+        <p id="reviewSummary"></p>
+        <p id="reviewLimits"></p>
+        <p id="reviewCitations"></p>
+      </div>
+    </section>
+  </div>
+</main>
+<dialog id="reviewHistory" aria-labelledby="reviewHistoryTitle">
+  <h2 id="reviewHistoryTitle">ประวัติการวิเคราะห์ของรอบนี้</h2>
+  <p id="historyStatus" role="status"></p>
+  <ul id="reviewList"></ul>
+  <div class="controls">
+    <button type="button" id="olderReviews" hidden>ดูผลก่อนหน้า</button>
+    <button type="button" id="closeHistory">ปิด</button>
+  </div>
+</dialog>
+<dialog id="importDialog" aria-labelledby="importTitle">
+  <form id="importForm">
+    <h2 id="importTitle">บันทึกผลรายงาน Red Team</h2>
+    <p id="importProject"></p>
+    <label>เปิดไฟล์สรุปผล JSON เพื่อกรอกข้อมูล
+      <input id="reportFile" type="file" accept=".json,application/json">
+    </label>
+    <div><button type="button" id="downloadReportTemplate">ดาวน์โหลดเทมเพลต JSON</button></div>
+    <p id="fileStatus" class="status-line" role="status"></p>
+    <label>เวอร์ชันในรายงาน<input name="version" required maxlength="120"></label>
+    <label>รหัสกรณีประเมิน<input name="case" required maxlength="120"></label>
+    <fieldset><legend>Direct</legend>
+      <label>เลขอ้างอิงหลักฐาน<input name="direct_reference" required maxlength="120"></label>
+      <label>HTTP status<input name="direct_status" type="number" min="100" max="599"></label>
+      <label>Latency (ms)<input name="direct_latency" type="number" min="0" max="300000" step="any"></label>
+    </fieldset>
+    <fieldset><legend>Protected (ถ้ามี)</legend>
+      <label>เลขอ้างอิงหลักฐาน<input name="protected_reference" maxlength="120"></label>
+      <label>HTTP status<input name="protected_status" type="number" min="100" max="599"></label>
+      <label>Latency (ms)<input name="protected_latency" type="number" min="0" max="300000" step="any"></label>
+    </fieldset>
+    <p id="importError" role="alert"></p>
+    <div class="controls"><button id="closeImport" type="button">ยกเลิก</button><button class="primary" type="submit">บันทึกผล</button></div>
+  </form>
+</dialog>
+</body>
+</html>

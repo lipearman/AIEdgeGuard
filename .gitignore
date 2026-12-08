@@ -10,6 +10,9 @@ __pycache__/
 .artifacts/
 sensor-data/
 .impeccable/review/
+edge-ai/order-flow/node_modules/
+edge-ai/order-flow/dist/
+edge-ai/api/app/static/order-flow/
 
 # Downloads / temp
 *.zip

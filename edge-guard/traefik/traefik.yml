@@ -14,6 +14,7 @@ accessLog:
       ClientHost: keep
       DownstreamContentSize: keep
       DownstreamStatus: keep
+      OriginStatus: keep
       Duration: keep
       RequestHost: keep
       RequestMethod: keep

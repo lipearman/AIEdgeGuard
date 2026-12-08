@@ -29,8 +29,9 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import applicability, assets, case_checks, cases, epss, evaluation, intelligence, investigation, knowledge, reviews, telemetry, traffic, triage, watcher, worker
+from app import applicability, assets, case_checks, cases, epss, evaluation, gateway_flow, intelligence, investigation, knowledge, reviews, telemetry, traffic, triage, watcher, worker
 from app.agents import attack, decider, decision, defense, detection, learning
+from app import arena, comparison, live_feed
 from app import containment, identity, signoffs
 from app.agents.analysis import AnalysisResult, analyze_event
 from app.config import settings
@@ -44,6 +45,8 @@ _background: list[asyncio.Task] = []
 async def lifespan(app: FastAPI):
     await db.init_schema()
     await dashboard_db.init_schema()
+    await comparison.init_schema()
+    await live_feed.init_schema()
     await evaluation.init_schema()
     await intelligence.init_schema()
     await reviews.init_schema()
@@ -56,6 +59,7 @@ async def lifespan(app: FastAPI):
     await identity.init_schema()
     await signoffs.init_schema()
     _background.append(asyncio.create_task(cases.run()))
+    _background.append(asyncio.create_task(live_feed.feed.run()))
     if settings.intelligence_enabled:
         _background.append(asyncio.create_task(intelligence.run()))
         _background.append(asyncio.create_task(knowledge.run()))
@@ -92,6 +96,10 @@ app.include_router(applicability.router)
 app.include_router(evaluation.router)
 app.include_router(cases.router)
 app.include_router(case_checks.router)
+app.include_router(gateway_flow.router)
+app.include_router(live_feed.router)
+app.include_router(arena.router)
+app.include_router(comparison.router)
 app.include_router(identity.router)
 app.include_router(containment.router)
 app.include_router(signoffs.router)
@@ -207,6 +215,17 @@ async def home(request: Request):
 async def dashboard():
     """SOC dashboard (single-page, auto-refresh, served by this API)."""
     return FileResponse(_STATIC / "dashboard.html")
+
+
+@app.get("/gateway-flow", include_in_schema=False)
+async def gateway_flow_page():
+    index = _STATIC / "order-flow" / "index.html"
+    return FileResponse(index if index.is_file() else _STATIC / "gateway-flow.html")
+
+
+@app.get("/gateway-flow-classic", include_in_schema=False)
+async def gateway_flow_classic():
+    return FileResponse(_STATIC / "gateway-flow.html")
 
 
 @app.get("/DashBoard", include_in_schema=False)

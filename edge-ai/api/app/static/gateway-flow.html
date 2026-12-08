@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#090c10" />
+    <title>Gateway Flow — AIEdgeGuard</title>
+    <link rel="stylesheet" href="static/fonts/mission-fonts.css" />
+    <link rel="stylesheet" href="static/gateway-flow.css?v=2" />
+    <script src="static/gateway-flow.js?v=2" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#flow-main">Skip to Gateway Flow</a>
+    <header class="flow-header">
+      <a class="flow-brand" href="mission">
+        <svg viewBox="0 0 32 36" aria-hidden="true"><path d="M16 2c4 3 9 5 13 5v9c0 8-5 13-13 18C8 29 3 24 3 16V7c4 0 9-2 13-5Z"/><path d="m10 16 4 4 8-8"/></svg>
+        <span><strong>AIEdgeGuard</strong><small>Gateway Flow</small></span>
+      </a>
+      <div class="view-controls">
+        <div class="segment" role="group" aria-label="Time window">
+          <button type="button" data-window="24h" aria-pressed="true">24h</button>
+          <button type="button" data-window="4h" aria-pressed="false">4h</button>
+          <button type="button" data-window="1h" aria-pressed="false">1h</button>
+        </div>
+        <div class="segment" role="group" aria-label="Number of sources">
+          <button type="button" data-top="20" aria-pressed="false">Top 20</button>
+          <button type="button" data-top="40" aria-pressed="false">Top 40</button>
+          <button type="button" data-top="80" aria-pressed="true">Top 80</button>
+        </div>
+      </div>
+      <div class="header-actions">
+        <form id="flow-search" role="search">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m12 12 5 5"/></svg>
+          <input id="query" type="search" aria-label="Search IP, system or agent" placeholder="Search IP, system or agent" maxlength="120" />
+          <kbd aria-hidden="true">/</kbd>
+        </form>
+        <nav aria-label="EdgeGuard navigation"><a href="dashboard">Dashboard <span aria-hidden="true">↗</span></a></nav>
+      </div>
+    </header>
+    <main id="flow-main" tabindex="-1">
+      <section class="flow-status" aria-label="Data status">
+        <div id="flow-status" role="status"><i></i><span>Loading retained telemetry…</span></div>
+        <button type="button" id="refresh" aria-label="Refresh Gateway Flow">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7a6 6 0 1 0 0 6m0-10v4h-4"/></svg>
+          Refresh
+        </button>
+      </section>
+      <div class="flow-toolbar">
+        <h1>Gateway Flow</h1>
+        <div class="layer-controls" role="group" aria-label="Visible detection layers">
+          <button type="button" data-layer="http" aria-pressed="true"><i></i>HTTP-WAF</button>
+          <button type="button" data-layer="ids" aria-pressed="false"><i></i>Network-IDS</button>
+          <button type="button" data-layer="edr" aria-pressed="false"><i></i>Host-EDR</button>
+        </div>
+        <p id="scope"></p>
+      </div>
+      <div id="boards"></div>
+    </main>
+    <template id="board-template">
+      <section class="layer-board">
+        <div class="layer-overview">
+          <div class="layer-identity"><h2></h2><p class="source-label"></p></div>
+          <div class="layer-totals"></div>
+        </div>
+        <div class="board-grid">
+          <aside class="sources" aria-label="Source groups"></aside>
+          <section class="chart-area">
+            <div class="chart-head">
+              <div><h3></h3><p></p></div>
+              <button type="button" class="chart-mode" hidden>Show change</button>
+            </div>
+            <div class="spread"><span>Activity spread</span><div class="spread-plot" aria-hidden="true"></div></div>
+            <div class="chart-wrap"></div>
+          </section>
+          <section class="outcome-area"><h3></h3><div class="flow-channels"></div></section>
+          <section class="target-area"><h3></h3><p></p><div class="targets"></div><button type="button" class="more-targets" hidden></button></section>
+          <aside class="flow-profiles" aria-label="Top destinations"></aside>
+          <div class="flow-connections" aria-hidden="true"></div>
+          <aside class="inspector"><h3>Selected record</h3><div class="inspector-content"></div></aside>
+        </div>
+        <div class="evidence"></div>
+      </section>
+    </template>
+  </body>
+</html>
