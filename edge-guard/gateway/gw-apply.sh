@@ -20,7 +20,13 @@ echo "== $(date -Is) apply; image=$IMAGE backups=$ORIG_T $ORIG_R"
 echo "== images + labs"
 docker image inspect bkimminich/juice-shop:latest >/dev/null 2>&1 || \
   gunzip -c ~/aiedge-apps/images/aiedge-apps-images.tar.gz | docker load
-docker compose -f ~/aiedge-apps/compose.yaml up -d || { echo "ERROR labs up failed"; exit 1; }
+# A service in compose.yaml that moved to Coolify carries a profile, so "up" skips it. The
+# Attack Lab is the Coolify service attack-lab since 2026-12-08 and must not start here again.
+if [ -n "$(docker compose -f ~/aiedge-apps/compose.yaml config --services 2>/dev/null)" ]; then
+  docker compose -f ~/aiedge-apps/compose.yaml up -d || { echo "ERROR labs up failed"; exit 1; }
+else
+  echo "compose.yaml has nothing left to start (the labs run under Coolify)"
+fi
 
 # The config volume is mounted read-only in the gateway: write it via a helper.
 put() { # traefik-file routes-file (both inside $W)
