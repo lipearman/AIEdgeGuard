@@ -53,6 +53,13 @@ docker network connect aiedge-stage_stage $GW || rollback "net stage"
 # -1: published ports must keep using the ingress network, or CrowdSec sees
 # every visitor as the aiedge-apps bridge gateway instead of the real IP.
 docker network connect --gw-priority -1 aiedge-apps $GW || rollback "net apps"
+# Coolify (when installed on this host): the gateway joins its network only to
+# reach the GitHub webhook endpoint (aes-coolify-github-webhook in gw-gen.py).
+HAS_COOLIFY=""
+if docker network inspect coolify >/dev/null 2>&1 && docker inspect coolify >/dev/null 2>&1; then
+  HAS_COOLIFY=1
+  docker network connect --gw-priority -1 coolify $GW || rollback "net coolify"
+fi
 
 code() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }
 expect() { # name, allowed-codes-regex, curl args...
@@ -112,7 +119,21 @@ expect "4566 binary PUT passes WAF (404)"   '404'     -H "Host: ai-edge-server:4
 rm -f "$BIN"
 ssh2322=$(timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2322; head -c 7 <&3' 2>/dev/null)
 printf '%-44s %s (want SSH-2.0)\n' "2322 Gitea SSH (tcp)" "$ssh2322"; [ "$ssh2322" = "SSH-2.0" ] || FAIL="$FAIL ssh2322"
-expect "admin 8094 portainer"             '200|30[1278]' -H "Host: $H" http://127.0.0.1:18106/
+if [ "$(docker inspect -f '{{.State.Running}}' portainer 2>/dev/null)" = true ]; then
+  expect "admin 8094 portainer"             '200|30[1278]' -H "Host: $H" http://127.0.0.1:18106/
+else
+  printf '%-44s %s\n' "admin 8094 portainer" "skipped (portainer is not running)"
+fi
+if [ -n "$HAS_COOLIFY" ]; then
+  # Requests from this host reach the gateway through docker-proxy, a trusted
+  # hop, so the X-Forwarded-For below stands in for the visitor's address.
+  # 140.82.112.10 is inside GitHub's webhook range; 203.0.113.9 is a documentation address.
+  WH=http://127.0.0.1:18104/webhooks/source/github/events
+  expect "443 Coolify webhook, GitHub IP (unsigned)" '200' -X POST -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" -H "Content-Type: application/json" -d '{}' $WH
+  expect "443 Coolify webhook, other IP refused"  '403' -X POST -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" -H "Content-Type: application/json" -d '{}' $WH
+  expect "443 Coolify webhook, GET not routed"    '404' -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" $WH
+  expect "443 Coolify UI /login not routed"       '404' -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" http://127.0.0.1:18104/login
+fi
 pilot=$(docker run --rm --network aiedge-apps curlimages/curl:latest -s -o /dev/null -w '%{http_code}' -H 'Host: juicelab.lab.local' http://$GW:80/ 2>/dev/null || echo skip)
 echo "pilot juicelab.lab.local                     $pilot (want 200)"
 

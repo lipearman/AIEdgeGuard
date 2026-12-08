@@ -327,6 +327,27 @@ r["aes-erpnext-prefixed"] = {
     "service": "aes-erpnext",
 }
 
+# ---- Coolify: GitHub webhook only (auto-deploy) on Funnel :443 ------------
+# Coolify's UI and API stay tailnet-only (tailscale serve :8448). GitHub has to
+# reach exactly one endpoint to announce a push, so only that path and method
+# are routed. Coolify checks the X-Hub-Signature-256 HMAC itself; the allowlist
+# keeps everyone except GitHub's webhook senders away from it.
+# Ranges: "hooks" in https://api.github.com/meta (read 2026-12-08). GitHub
+# changes them rarely; if deliveries start failing with 403, refresh this list.
+GITHUB_HOOK_IPS = ["192.30.252.0/22", "185.199.108.0/22", "140.82.112.0/20", "143.55.64.0/20",
+                   "9.234.106.48/28", "9.234.98.160/28", "9.234.98.176/28",
+                   "2a0a:a440::/29", "2606:50c0::/32"]
+s["aes-coolify"] = {"loadBalancer": {"servers": [{"url": "http://coolify:8080"}]}}
+# depth 1 = the rightmost X-Forwarded-For entry, which Tailscale writes (same as gw-ratelimit-xff)
+m["aes-coolify-github-only"] = {"ipAllowList": {"sourceRange": GITHUB_HOOK_IPS, "ipStrategy": {"depth": 1}}}
+r["aes-coolify-github-webhook"] = {
+    "entryPoints": ["funnelroot443"],
+    "rule": f"{HOST} && Path(`/webhooks/source/github/events`) && Method(`POST`)",
+    "priority": 1000,
+    "middlewares": pub + ["aes-coolify-github-only"],
+    "service": "aes-coolify",
+}
+
 # ---- tailnet http :18791 (agent-os; was http://llm-server:18791) ----------
 s["aes-agent-os"] = {"loadBalancer": {"servers": [{"url": "http://agent-os-gateway:18791"}]}}
 r["aes-agent-os"] = {
