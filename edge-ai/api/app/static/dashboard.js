@@ -28,6 +28,11 @@ const layers = {
   waf: "HTTP-WAF",
   suricata: "NETWORK-IDS",
   wazuh: "HOST-EDR",
+  falco: "FALCO",
+  yara: "YARA",
+  trivy: "TRIVY",
+  nuclei: "NUCLEI",
+  semgrep: "SEMGREP",
   manual: "MANUAL",
 };
 const tabs = {
@@ -216,6 +221,28 @@ async function loadSummary() {
         node("small", "", data?.label || "UNAVAILABLE"),
       );
       n.title = data?.detail || "Sensor status unavailable";
+      return n;
+    }),
+    ...Object.entries(
+      (results[1].status === "fulfilled" && results[1].value.tools) || {},
+    ).map(([tool, data]) => {
+      const n = node("span");
+      n.append(
+        dot(data.state === "online"),
+        node("span", "", layers[tool] || tool.toUpperCase()),
+        node(
+          "small",
+          "",
+          data.state === "online"
+            ? "ONLINE"
+            : data.state === "stale"
+              ? "STALE"
+              : "NOT CONNECTED",
+        ),
+      );
+      n.title = [data.detail, data.last_run && "Last run " + data.last_run]
+        .filter(Boolean)
+        .join(" · ");
       return n;
     }),
   );

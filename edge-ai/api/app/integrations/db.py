@@ -207,6 +207,16 @@ async def insert_incident(alert: dict) -> int | None:
         return row[0] if row else None
 
 
+async def known_exploited(cves: list[str]) -> list[str]:
+    """Which of these CVEs are in the active CISA KEV catalog."""
+    async with await _connect() as conn:
+        cur = await conn.execute(
+            "SELECT cve FROM known_vulnerabilities WHERE active AND cve = ANY(%s) ORDER BY cve",
+            (cves,),
+        )
+        return [row[0] for row in await cur.fetchall()]
+
+
 async def set_analysis(alert_id: str, analysis: dict, force: bool = False) -> bool:
     """Store the Analysis Agent result.
 

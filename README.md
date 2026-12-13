@@ -37,6 +37,8 @@ Triage: Wazuh incidents → Priority queue → Cleaned context → Redis cache
         Cache hit → SSE report; miss/bypass → Local Ollama → SSE report + cache
 ```
 
+Falco, YARA, Trivy, Nuclei และ Semgrep ส่งผลเข้าระบบเดียวกัน ดู [Security tools](docs/security-tools.md)
+
 ตั้งค่าให้ใช้ LLM ภายนอกแทน Ollama ได้ โดยปิดบังข้อมูลก่อนส่งและจำกัดจำนวนครั้งต่อวัน ดู [External LLM](docs/external-llm.md)
 
 LLM ไม่อยู่ในเส้นทางรอรับ HTTP request และไม่สั่งบล็อกโดยตรง Learning ใช้ RAG จากเหตุการณ์เก่า ไม่ได้ฝึกโมเดลใหม่

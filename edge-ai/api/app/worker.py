@@ -17,6 +17,7 @@ from app.agents import learning
 from app.agents.analysis import analyze_event, provenance, provided_citations
 from app.config import settings
 from app.integrations import db
+from app.tool_findings import KINDS
 from app.integrations.openai_client import LLMBudgetExceeded, LLMConfigError
 
 STREAM = "edge:events"
@@ -121,7 +122,10 @@ def _compact_evidence(incident: dict) -> dict:
     if isinstance(nested, dict):
         raw = nested
     evidence = {
-        "alert_message": incident.get("reason") or raw.get("message"),
+        # Tool findings carry a title without the asset name, so it stays local.
+        "alert_message": raw.get("title")
+        if incident.get("source") in KINDS
+        else incident.get("reason") or raw.get("message"),
         "scenario": raw.get("scenario"),
         "kind": incident.get("kind"),
         "source_ip": incident.get("source_ip"),

@@ -1,0 +1,44 @@
+# เครื่องมือตรวจสอบความปลอดภัย
+
+ทุกเครื่องมือทำได้แค่ **ตรวจและรายงาน** ไม่มีตัวไหนบล็อก ลบไฟล์ หรืออัปเดตแอปเอง ผลทั้งหมดเข้า AIEdgeGuard: กฎจัดลำดับ → AI สรุป → คนตัดสินใจ
+
+| เมื่อไร | เครื่องมือ | ตรวจอะไร | รันที่ไหน |
+|---|---|---|---|
+| ก่อน deploy | Semgrep 1.188.0 | โค้ดใน `edge-ai` และ `edge-guard` | PC ผู้พัฒนา |
+| ก่อน deploy และ 03:15 ทุกคืน | Trivy 0.76.2 | image ที่รันอยู่และแพ็กเกจ Ubuntu | server |
+| ทุกวันอาทิตย์ 05:00 | Nuclei 3.11.1 | เว็บที่เปิดสาธารณะ โดยยิงจากอินเทอร์เน็ตกลับเข้ามา | server |
+| ตลอดเวลา | Falco 0.45.2 | พฤติกรรมในเครื่องและทุก container | server |
+| ทุก 30 วินาที | YARA 4.5.4 + YARA Forge core | ไฟล์อัปโหลดของ Sarentour, Paperless, Helpdesk, ERPNext | server |
+| ตลอดเวลา | Wazuh, Suricata | host และเครือข่าย (มีอยู่เดิม) | server |
+
+เวลาเป็นเวลาไทย ไม่สแกน Attack Lab เพราะตั้งใจให้มีช่องโหว่ Nikto และ OWASP ZAP ไม่ได้ติดตั้ง: Nikto ซ้ำกับ Nuclei ส่วน ZAP แบบเต็มอาจแก้ข้อมูล จึงควรใช้กับระบบทดสอบเท่านั้น
+
+## กฎจัดลำดับ
+
+| ระดับ | เงื่อนไข |
+|---|---|
+| critical | CVE อยู่ในรายการที่มีการโจมตีจริง (CISA KEV) หรือ Falco ระดับ Critical ขึ้นไป |
+| high | CVE วิกฤตที่มีตัวแก้ในแอปที่เปิดสาธารณะ, YARA เจอไฟล์ต้องสงสัย, Falco Warning/Error, Semgrep ERROR |
+| medium | CVE วิกฤตที่มีตัวแก้ในแอปภายใน, Nuclei ที่ WAF กันไว้ได้, Falco Notice |
+
+Trivy ส่งเฉพาะ CVE ใหม่ที่เข้าเงื่อนไข รายงานเต็มอยู่ที่ `~/aiedge-security/trivy/` Falco รวมเหตุการณ์ซ้ำจาก process เดิมเป็นหนึ่งรายการต่อชั่วโมง และไม่มีรายการไหนใส่ IP ผู้โจมตี จึงไม่มีทางถูกบล็อกอัตโนมัติ
+
+ชื่อ container และชื่อไฟล์อัปโหลดแสดงเฉพาะบนหน้าเว็บ ไม่ส่งให้ LLM ภายนอก
+
+## ใช้งาน
+
+```powershell
+bash edge-guard/scanners/predeploy.sh            # ตรวจและ build ยังไม่ deploy
+bash edge-guard/scanners/predeploy.sh --deploy   # ตรวจผ่านแล้ว deploy
+```
+
+ติดตั้งหรืออัปเดตบน server: คัดลอก `edge-guard/scanners/` ไปที่ `~/aiedge-security/scanners/` แล้วรัน `install.sh` (ไม่ใช้ sudo)
+
+ถอนออก: `docker rm -f aiedge-falco aiedge-yara` แล้วลบบรรทัดที่ลงท้าย `# edgeguard-scanners` ใน `crontab -e`
+
+## ข้อควรรู้
+
+- **Falco มีสิทธิ์สูง** เพราะต้องเห็นทุก system call และอ่าน Docker socket เพื่อรู้ชื่อ container จึงไม่ให้ต่อเครือข่ายเลย
+- **Nuclei** เพิ่ม public IP ของเราใน CrowdSec allowlist ชั่วคราวระหว่างสแกน และลบเมื่อจบ (หมดอายุเองใน 5 ชั่วโมง) แล้วยิงซ้ำเฉพาะข้อที่เจอเพื่อดูว่า WAF กันได้ไหม
+- **YARA เป็นการเทียบรูปแบบ** เตือนผิดได้ และไม่ลบไฟล์
+- **อัปเดตเวอร์ชัน:** ทุก image ระบุ digest ไว้ เพราะ Trivy เคยถูกแทรกมัลแวร์ในเดือนมีนาคม 2026 ต้องเปลี่ยนเองหลังตรวจประกาศ

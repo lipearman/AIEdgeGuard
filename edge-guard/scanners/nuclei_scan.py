@@ -1,0 +1,149 @@
+"""Weekly Nuclei scan of our own public apps, from the outside.
+
+The scan leaves this server and comes back through the public Funnel address, so
+it sees what a stranger sees. Detection templates only: nothing that floods,
+guesses passwords or changes data, and no third-party callback server.
+
+Pass 1 runs with our own public IP on a temporary CrowdSec allowlist, so the apps
+themselves are tested. Pass 2 repeats only what was found, without the allowlist,
+to show whether the WAF stops it.
+"""
+
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from common import emit, status
+
+IMAGE = "projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb"
+WORK = Path.home() / "aiedge-security/nuclei"
+HOST = "ai-edge-server.tail923b9a.ts.net"
+APPS = {
+    "/": "gateway",
+    "/AIEdgeGuard/": "aiedgeguard",
+    "/AiTradingHunter/": "aitradinghunter",
+    "/MetaTreader/": "metatrader",
+    "/claimplus/": "claimplus",
+    "/sarentour/": "sarentour",
+    "/erpnext/": "erpnext",
+    "/paperless/": "paperless",
+    "/agentsoffice/": "agents-office",
+    "/legalhub/": "legalhub",
+    "/legalhub-rag/": "legalhub-rag",
+}
+CROWDSEC = ["docker", "exec", "aiedge-gateway-crowdsec-1", "cscli"]
+LIST = "edgeguard-nuclei"
+
+
+def nuclei(arguments, output=None, timeout=14400):
+    command = ["docker", "run", "--rm", "--name", "aiedge-nuclei", "--cpus", "0.5",
+        "--memory", "1500m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", f"{os.getuid()}:{os.getgid()}", "--dns", "8.8.8.8", "--dns", "1.1.1.1",
+        "-e", "HOME=/work/home", "-v", f"{WORK}:/work", IMAGE, "-ud", "/work/templates",
+        *arguments]  # fmt: skip
+    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip()[-300:])
+    if output is None:
+        return []
+    path = WORK / output
+    return [json.loads(x) for x in path.read_text().splitlines() if x] if path.exists() else []
+
+
+COMMON = ["-duc", "-ni", "-nc", "-silent", "-omit-raw", "-timeout", "15", "-retries", "1",
+    "-etags", "dos,intrusive,fuzz,bruteforce,default-login", "-pt", "http",
+    "-H", "User-Agent: Mozilla/5.0 (compatible; EdgeGuard-self-scan)"]  # fmt: skip
+
+
+def public_ip() -> str:
+    with urllib.request.urlopen("https://api.ipify.org", timeout=15) as response:
+        return str(ipaddress.ip_address(response.read(64).decode().strip()))
+
+
+def allow(ip):
+    subprocess.run([*CROWDSEC, "allowlists", "create", LIST, "-d", "Weekly self-scan"], capture_output=True)
+    subprocess.run(
+        [*CROWDSEC, "allowlists", "add", LIST, ip, "-e", "5h", "-d", "Weekly self-scan"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+
+
+def disallow():
+    subprocess.run([*CROWDSEC, "allowlists", "delete", LIST], capture_output=True)
+
+
+def asset_of(url: str) -> str:
+    path = "/" + re.sub(r"^https?://[^/]+/?", "", url)
+    for prefix in sorted(APPS, key=len, reverse=True):
+        if path.startswith(prefix):
+            return APPS[prefix]
+    return "gateway"
+
+
+def main():
+    nuclei(["-ut"])
+    (WORK / "targets.txt").write_text("".join(f"https://{HOST}{p}\n" for p in APPS))
+    for old in ("found.jsonl", "waf.jsonl", "again.txt"):
+        (WORK / old).unlink(missing_ok=True)
+    allow(public_ip())
+    try:
+        # Two sets: exploited-in-the-wild CVEs, and exposed files / bad settings.
+        for name, choice in (
+            ("kev", ["-tags", "kev", "-severity", "high,critical"]),
+            ("exposure", ["-tags", "exposure,misconfig", "-severity", "medium,high,critical"]),
+        ):
+            nuclei([*COMMON, *choice, "-l", "/work/targets.txt", "-rl", "10", "-c", "5",
+                    "-jsonl-export", f"/work/{name}.jsonl"])  # fmt: skip
+    finally:
+        disallow()
+    found = {}
+    for name in ("kev", "exposure"):
+        path = WORK / f"{name}.jsonl"
+        for line in path.read_text().splitlines() if path.exists() else []:
+            item = json.loads(line)
+            found[(item["template-id"], item.get("matched-at", ""))] = item
+        path.unlink(missing_ok=True)
+    passed_waf = set()
+    for template, url in found:
+        again = nuclei([*COMMON, "-id", template, "-u", url, "-rl", "2",
+                        "-jsonl-export", "/work/waf.jsonl"], "waf.jsonl", 600)  # fmt: skip
+        if again:
+            passed_waf.add((template, url))
+        (WORK / "waf.jsonl").unlink(missing_ok=True)
+    for (template, url), item in found.items():
+        info = item.get("info") or {}
+        reachable = (template, url) in passed_waf
+        severity = info.get("severity", "medium")
+        if not reachable and severity in ("high", "critical"):
+            severity = "medium"  # real, but the WAF answers first
+        cves = (info.get("classification") or {}).get("cve-id") or []
+        emit("nuclei", severity, info.get("name", template), asset_of(url),
+             f"{template}|{url}|{reachable}", {
+                "tool": "Nuclei scan from the internet",
+                "template": template,
+                "path": re.sub(r"^https?://[^/]+", "", url)[:200],
+                "description": str(info.get("description", ""))[:400],
+                "blocked_by_waf": not reachable,
+             }, [c.upper() for c in cves])  # fmt: skip
+        print(severity, template, asset_of(url), "waf:", "passed" if reachable else "blocked", flush=True)
+    status("nuclei", True, f"{len(APPS)} public apps checked, {len(found)} findings, {len(passed_waf)} pass the WAF")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    for name in ("templates", "home"):
+        (WORK / name).mkdir(parents=True, exist_ok=True)
+    with (WORK / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            main()
+        except Exception as exc:
+            status("nuclei", False, f"Scan failed: {type(exc).__name__}")
+            print(f"FAILED {type(exc).__name__}: {exc}", flush=True)
+            sys.exit(1)

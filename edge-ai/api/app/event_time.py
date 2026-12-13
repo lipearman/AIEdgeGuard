@@ -6,9 +6,13 @@ from datetime import UTC, datetime, timedelta
 def extract(source, wrapper, ingested_at):
     raw = wrapper.get("event", wrapper) if isinstance(wrapper, dict) else {}
     raw = raw if isinstance(raw, dict) else {}
-    field = {"wazuh": "timestamp", "suricata": "timestamp", "crowdsec": "start_at"}.get(
-        source
-    )
+    field = {
+        "crowdsec": "start_at",
+        **dict.fromkeys(
+            ("wazuh", "suricata", "falco", "yara", "nuclei", "trivy", "semgrep"),
+            "timestamp",
+        ),
+    }.get(source)
     if not field:
         return None, "", "unsupported_source"
     value = raw.get(field)
