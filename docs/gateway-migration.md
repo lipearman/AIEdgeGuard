@@ -179,7 +179,7 @@ tailscale funnel --bg --https=10000 --set-path=/erpnext http://127.0.0.1:8080/er
    aiedge-auth:
      basicAuth:
        users:
-         - "admin:$2b$10$tyYD/jsheM09lTc5QYJCU.TKRbPqwc3uE8ymIzBbe0EChn5XbjokK"
+         - "admin:REPLACE_WITH_BCRYPT_HASH"
    ```
 
 **ผลทดสอบ:** `:8443/AIEdgeGuard/health` → **401** ไม่ใส่ creds, **200** ใส่ creds;
