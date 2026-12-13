@@ -22,7 +22,7 @@ docker run -d --name aiedge-falco --restart unless-stopped --network none --cpus
   -v /var/run/docker.sock:/host/var/run/docker.sock:ro -v "$SPOOL/falco:/spool" "${F[@]}" "$FALCO" >/dev/null
 
 docker rm -f aiedge-yara >/dev/null 2>&1 || true
-docker run -d --name aiedge-yara --restart unless-stopped --network none --read-only --cpus 0.3 --memory 512m \
+docker run -d --name aiedge-yara --user 0:0 --restart unless-stopped --network none --read-only --cpus 0.3 --memory 512m \
   --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges --log-opt max-size=2m --log-opt max-file=2 \
   -e EDGEGUARD_FINDINGS=/findings -v "$SPOOL/findings:/findings" -v "$B/yara-rules:/rules:ro" \
   -v ~/aiedge-apps/sarentour/uploads:/watch/sarentour:ro \
