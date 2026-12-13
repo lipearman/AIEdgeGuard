@@ -12,7 +12,7 @@ fi
 [ "${1:-}" = daily ] || exit 0
 # Falco opens the file for each write, so emptying it is safe. The API notices the smaller size.
 [ "$(stat -c %s "$SPOOL/falco/events.jsonl" 2>/dev/null || echo 0)" -gt 52428800 ] && docker exec aiedge-falco sh -c ': > /spool/events.jsonl'
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d); chmod 755 "$T"; trap 'rm -rf "$T"' EXIT
 if curl -fsSL -m 120 -o "$T/core.zip" https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip \
   && python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); n=[x for x in z.namelist() if x.endswith(".yar")]; assert len(n)==1; open(sys.argv[2],"wb").write(z.read(n[0]))' "$T/core.zip" "$T/core.yar" \
   && docker run --rm --network none --read-only -v "$T:/t:ro" aiedge-yara python -c 'import yara; yara.compile("/t/core.yar")'; then
