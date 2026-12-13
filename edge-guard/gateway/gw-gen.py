@@ -510,7 +510,9 @@ cfg["tcp"] = {
 #    a TTL; aiedge-throttle (edge-guard/throttle) answers forwardAuth with 429
 #    for throttled IPs over their rate. Reached via a failover service whose
 #    fallback is ping@internal (200), so a dead throttle container fails OPEN.
-RL_WEB = {"average": 50, "period": "1s", "burst": 200}
+#    2026-12-13: 50/200 -> 20/100. Over 6-13 Dec (27.5k requests) normal use never
+#    dropped below 70 of the 100 tokens, see docs/rate-limiting.md.
+RL_WEB = {"average": 20, "period": "1s", "burst": 100}
 RL_BULK = {"average": 200, "period": "1s", "burst": 400}  # binary APIs (S3, uploads)
 m["gw-ratelimit-xff"] = {"rateLimit": {**RL_WEB, "sourceCriterion": {"ipStrategy": {"depth": 1}}}}
 m["gw-ratelimit-direct"] = {"rateLimit": dict(RL_WEB)}
@@ -553,6 +555,21 @@ for name, rt in r.items():
     i = hit[0]
     rt["middlewares"] = [rl] + mws[: i + 1] + ["edge-throttle"] + mws[i + 1:]
     limited += 1
+
+# The CrowdSec UI (hand-added) has only basic auth. Its name is not in public DNS,
+# but a forged Host header reaches it through the Funnel, so limit password
+# guessing and let CrowdSec decisions apply. No AppSec: the UI shows attack
+# strings. One router per entrypoint, because the client IP is found differently.
+RL_LOGIN = {"average": 1, "period": "1s", "burst": 60}
+if "aes-crowdsec-ui" in r:
+    m["gw-ratelimit-login-xff"] = {"rateLimit": {**RL_LOGIN, "sourceCriterion": {"ipStrategy": {"depth": 1}}}}
+    m["gw-ratelimit-login-direct"] = {"rateLimit": dict(RL_LOGIN)}
+    _ui = r["aes-crowdsec-ui"]
+    for _n, _ep, _rl in (
+        ("aes-crowdsec-ui", "funnelroot443", "gw-ratelimit-login-xff"),
+        ("aes-crowdsec-ui-local", "local8080", "gw-ratelimit-login-direct"),
+    ):
+        r[_n] = {**_ui, "entryPoints": [_ep], "middlewares": [_rl, "crowdsec-no-appsec", "edge-throttle", "crowdsec-ui-auth"]}
 print(f"rate limit: {limited} routers limited, {skipped} private routers left alone")
 
 def add_agents_office(http):
