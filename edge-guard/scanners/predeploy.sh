@@ -9,6 +9,9 @@
 # PYTHON pointing at a Python with the API requirements installed.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+TOOLS=~/.edgeguard-tools  # two venvs: semgrep, and api with edge-ai/api/requirements.txt
+export PATH="$TOOLS/semgrep/Scripts:$TOOLS/semgrep/bin:$PATH"
+[ -x "$TOOLS/api/Scripts/python.exe" ] && PYTHON=${PYTHON:-$TOOLS/api/Scripts/python.exe}
 SERVER=${SERVER:-ai-edge-server}; PYTHON=${PYTHON:-python}
 export PYTHONUTF8=1 SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0 PYTHONDONTWRITEBYTECODE=1
 [ -z "$(git status --porcelain)" ] || { echo "Commit first: the image is built from the last commit"; exit 1; }
