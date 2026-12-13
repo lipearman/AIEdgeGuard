@@ -40,23 +40,31 @@ eps["local8080"] = {"address": ":8080"}
 # Ports that were open directly on llm-server's LAN/tailnet IP; now served
 # only here (published on all interfaces like :8080) and relayed to llm-server.
 # Value = Host header to send (None keeps the client's Host).
+# 2026-12-10: llm-server (100.99.80.84) is gone from the tailnet, so nothing is
+# relayed any more. Only floci stays here: it moved to this server (Coolify) and
+# keeps its entrypoint/port. Everything else that used to be relayed is dropped
+# below together with the catch-all, so unknown paths answer 404 at once.
 LOCAL_RELAYS = {
-    "4566": None,             # floci (AWS SigV4 signs Host)
-    "8888": None,             # car-damage-api
-    "3001": None,             # LUNAR music web
-    "3300": None,             # Gitea web (ROOT_URL still http://llm-server:3300)
-    "4310": "llm-server:4310",  # softwarefactory office: OFFICE_EXTRA_HOSTS=llm-server,localhost
-    "5173": None,             # thai-id-ocr web
-    "8125": None,             # decision-gateway UI (WSL)
-    "8200": None,             # Puy API (phone STT/LLM/TTS)
-    "8400": None,             # decision-gateway API (WSL)
-    "8766": None,             # AIShop voice STT/TTS
-    "15173": None,            # Shipfox dashboard
-    "16101": None,            # Shipfox API
-    "18880": None,            # InsureAI public trial
-    "13000": None,            # floodwatch web (its JS calls http://ai-edge-server:18000)
-    "18000": None,            # floodwatch API + WebSocket
+    "4566": None,             # floci (AWS SigV4 signs Host) -> Coolify, see LOCAL_MOVED
 }
+# Ports that were published on all interfaces only to relay to llm-server.
+DEAD_PORTS = [
+    "8888",    # car-damage-api
+    "3001",    # LUNAR music web
+    "3300",    # Gitea web
+    "4310",    # softwarefactory office
+    "5173",    # thai-id-ocr web
+    "8125",    # decision-gateway UI
+    "8200",    # Puy API
+    "8400",    # decision-gateway API
+    "8766",    # AIShop voice
+    "15173",   # Shipfox dashboard
+    "16101",   # Shipfox API
+    "18880",   # InsureAI public trial
+    "13000",   # floodwatch web
+    "18000",   # floodwatch API
+    "2322",    # Gitea SSH
+]
 # Ports from LOCAL_RELAYS whose app has since moved to this server (Coolify).
 # Same entrypoint, CrowdSec and rate limit, but the router goes straight to
 # the container by its network alias instead of the llm-server relay.
@@ -577,6 +585,62 @@ def add_agents_office(http):
 
 
 add_agents_office(http)
+
+def add_legalhub(http):
+    routers, middlewares, services = (http[k] for k in ("routers","middlewares","services"))
+    for name, host in [("legalhub-ai","legalhub-ai-api"),("legalhub-rag","legalhub-rag-web")]:
+        services[name]={"loadBalancer":{"servers":[{"url":f"http://{host}:8000"}]}}
+    middlewares["legalhub-ai-strip"]={"stripPrefix":{"prefixes":["/legalhub"]}}
+    middlewares["legalhub-ai-slash"]={"redirectRegex":{"regex":r"^https?://[^/]+/legalhub$","replacement":"/legalhub/"}}
+    middlewares["legalhub-ai-legacy-strip"]={"stripPrefix":{"prefixes":["/legalhub-rag"]}}
+    for name,suffix in [("relay-443","funnel"),("local8080-other","local")]:
+        parent=routers.get(name)
+        if parent is None:      # relays retired: the routes stay as they are live
+            continue
+        protections=[m for m in parent["middlewares"] if not m.startswith("relay-")]
+        host="Host(`ai-edge-server.tail923b9a.ts.net`) && " if suffix=="funnel" else ""
+        def route(label,rule,priority,service,extra):
+            routers[f"legalhub-{suffix}-{label}"]={
+                "entryPoints":parent["entryPoints"],"rule":host+"("+rule+")","priority":priority,
+                "middlewares":[*protections,*extra],"service":service}
+        route("entry","Path(`/legalhub`)",1350,"legalhub-ai",["legalhub-ai-slash"])
+        route("ai","PathPrefix(`/legalhub/`)",1250,"legalhub-ai",["legalhub-ai-strip"])
+        legacy=(
+            "Path(`/legalhub-rag/api/status`) || Path(`/legalhub-rag/api/stats`) || "
+            "Path(`/legalhub-rag/api/corpus`) || Path(`/legalhub-rag/api/search`) || "
+            "PathPrefix(`/legalhub-rag/api/deka/`) || Path(`/legalhub-rag/api/categories`) || "
+            "Path(`/legalhub-rag/api/law-article`) || PathPrefix(`/legalhub-rag/api/test-session`)"
+        )
+        route("legacy-ai",legacy,1350,"legalhub-ai",["legalhub-ai-legacy-strip"])
+        review=(
+            "Path(`/legalhub-rag/review`) || PathPrefix(`/legalhub-rag/review/`) || "
+            "Path(`/legalhub-rag/api/review`) || PathPrefix(`/legalhub-rag/api/review/`)"
+        )
+        route("review",review,1350,"legalhub-rag",["aiedge-auth"])
+        route("rag","Path(`/legalhub-rag`) || PathPrefix(`/legalhub-rag/`)",1250,"legalhub-rag",[])
+
+
+add_legalhub(http)
+
+# ---- llm-server relays retired (host gone from the tailnet, 2026-12-10) -----
+# The relay routers and the *-headers middlewares were only kept above as
+# templates for the derived routes; drop them now. Unmatched paths then get
+# Traefik's own 404 immediately instead of hanging until the dead relay times
+# out, and the relay-only LAN ports stop being published (see gw-apply.sh).
+_dropped = 0
+for _n in list(r):
+    if _n.startswith("relay-") or _n in ("local8080-short", "local8080-other"):
+        r.pop(_n)
+        _dropped += 1
+for _n in list(m):
+    if _n.startswith("relay-") and _n.endswith("-headers"):
+        m.pop(_n)
+s.pop("llm-relay", None)
+cfg.pop("tcp", None)
+for _p in DEAD_PORTS:
+    eps.pop(f"local{_p}", None)
+eps.pop("tcp2322", None)
+print(f"relay retired: {_dropped} routers dropped, service llm-relay and tcp2322 removed")
 
 dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
 open(f"{out_dir}/traefik.yaml.new", "w", encoding="utf-8").write(dump(st))

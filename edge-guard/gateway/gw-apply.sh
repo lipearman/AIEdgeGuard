@@ -11,9 +11,10 @@ exec > >(tee -a "$LOG") 2>&1
 ORIG_T=$(ls -t $W/traefik.yaml.orig-* | head -1)
 ORIG_R=$(ls -t $W/routes.yaml.orig-* | head -1)
 IMAGE=$(docker inspect $GW -f '{{.Config.Image}}')
-# Ports relayed to apps that stay on llm-server (must match LOCAL_RELAYS in gw-gen.py)
-# plus Gitea SSH; published on all interfaces like :8080.
-LOCAL_PORTS="5678 4566 8888 3001 3300 4310 5173 8125 8200 8400 8766 15173 16101 18880 13000 18000 2322"
+# Ports served on all interfaces (like :8080). 2026-12-10: the llm-server relays
+# are gone, so only the apps that really run here stay published. Keep in sync
+# with LOCAL_RELAYS / DEAD_PORTS in gw-gen.py.
+LOCAL_PORTS="5678 4566"
 PUB=""; for p in $LOCAL_PORTS; do PUB="$PUB -p $p:$p"; done
 echo "== $(date -Is) apply; image=$IMAGE backups=$ORIG_T $ORIG_R"
 
@@ -78,54 +79,47 @@ for i in $(seq 1 30); do [ "$(code -H "Host: $H" http://127.0.0.1:18104/AIEdgeGu
 
 FAIL=""
 expect "443 /AIEdgeGuard/health"            '200'     -H "Host: $H" http://127.0.0.1:18104/AIEdgeGuard/health
-expect "443 / -> portal (relay)"            '200|30[1278]' -H "Host: $H" http://127.0.0.1:18104/
-expect "443 /claimplus.html (relay)"        '200'     -H "Host: $H" http://127.0.0.1:18104/claimplus.html
+# relays retired 2026-12-10: unknown paths must 404 at once (no catch-all left)
+expect "443 / -> 404 (no catch-all)"        '404'     -H "Host: $H" http://127.0.0.1:18104/
+expect "443 /claimplus.html -> 404"         '404'     -H "Host: $H" http://127.0.0.1:18104/claimplus.html
 expect "443 /AiTradingHunter/ (local app)"  '200'   -H "Host: $H" http://127.0.0.1:18104/AiTradingHunter/
-expect "443 /suno/api/health (relay)"       '200'     -H "Host: $H" http://127.0.0.1:18104/suno/api/health
+expect "443 /suno/api/health -> 404"        '404'     -H "Host: $H" http://127.0.0.1:18104/suno/api/health
 expect "443 /labs/juice/ needs auth"      '401'     -H "Host: $H" http://127.0.0.1:18104/labs/juice/
-expect "443 spoofed entry stays on 443 set" '200|30[1278]' -H "Host: $H" -H "X-AIEdge-Entry: 8080" http://127.0.0.1:18104/claimplus.html
-expect "10000 / (relay)"                    '200|30[1278]' -H "Host: $H" http://127.0.0.1:18101/
-expect "10000 /forgemind/ (relay)"          '200|30[1278]' -H "Host: $H" http://127.0.0.1:18101/forgemind/
+expect "443 /labs/dvwa/ needs auth"       '401'     -H "Host: $H" http://127.0.0.1:18104/labs/dvwa/
+expect "10000 / -> 404 (no catch-all)"      '404'     -H "Host: $H" http://127.0.0.1:18101/
+expect "10000 /forgemind/ -> 404"           '404'     -H "Host: $H" http://127.0.0.1:18101/forgemind/
 expect "10000 ERPNext /api/method/ping"     '200'     -H "Host: $H" http://127.0.0.1:18101/api/method/ping
 expect "10000 ERPNext /login"               '200'     -H "Host: $H" http://127.0.0.1:18101/login
 expect "10000 ERPNext /erpnext -> /desk"    '30[1278]' -H "Host: $H" http://127.0.0.1:18101/erpnext
 expect "8443 /AIEdgeGuard/health"           '200'     -H "Host: $H" http://127.0.0.1:18107/AIEdgeGuard/health
 expect "8443 /aiedge/ needs auth"           '401'     -H "Host: $H" http://127.0.0.1:18107/aiedge/health
-expect "8443 /demo/ (relay)"                '200|30[1278]' -H "Host: $H" http://127.0.0.1:18107/demo/
+expect "8443 /demo/ -> 404"                 '404'     -H "Host: $H" http://127.0.0.1:18107/demo/
 expect "8445 private needs login"           '401'     -H "Host: $H" http://127.0.0.1:18105/AIEdgeGuard/
-expect "8080 short host -> CVAT (relay)"    '200'     -H "Host: ai-edge-server" http://127.0.0.1:8080/
-# agents-office moved from llm-server to Coolify on 2026-12-08: it is under /agentsoffice/ now, and
-# "/" with a host name other than ai-edge-server has nothing behind it any more (502 from the relay).
+expect "8080 short host -> 404"             '404'     -H "Host: ai-edge-server" http://127.0.0.1:8080/
+# agents-office moved from llm-server to Coolify on 2026-12-08: it is under /agentsoffice/ now.
 expect "8080 /agentsoffice/ (local, Coolify)"   '200|30[1278]' -H "Host: 100.69.7.7" http://127.0.0.1:8080/agentsoffice/
 expect "8080 /MetaTreader/ (relay)"         '200|401' -H "Host: 100.69.7.7" http://127.0.0.1:8080/MetaTreader/
-expect "8447 call center (relay)"           '200|30[1278]' -H "Host: $H" http://127.0.0.1:18109/
+expect "8447 / -> 404"                     '404'     -H "Host: $H" http://127.0.0.1:18109/
 expect "14000 helpdesk"                     '200'     -H "Host: ai-edge-server:14000" http://127.0.0.1:18110/api/health
 expect "443 /claimplus/api/health (local app)" '200'   -H "Host: $H" http://127.0.0.1:18104/claimplus/api/health
 expect "443 /claimplus -> /claimplus/docs"  '30[1278]' -H "Host: $H" http://127.0.0.1:18104/claimplus
 expect "443 /sarentour/health (local app)"  '200'     -H "Host: $H" http://127.0.0.1:18104/sarentour/health
-expect "443 /sarentour.html (portal relay)" '200'     -H "Host: $H" http://127.0.0.1:18104/sarentour.html
+expect "443 /sarentour.html -> 404"         '404'     -H "Host: $H" http://127.0.0.1:18104/sarentour.html
 expect "18791 agent-os healthz (local app)" '200'     -H "Host: ai-edge-server:18791" http://127.0.0.1:18111/healthz
 expect "8080 /AIEdgeGuard/health (local API)" '200'    -H "Host: 100.69.7.7" http://127.0.0.1:8080/AIEdgeGuard/health
 expect "8080 /aiedge/ needs auth (local API)" '401'    -H "Host: 100.69.7.7" http://127.0.0.1:8080/aiedge/health
 expect "4566 floci (local, Coolify)"        '200'     -H "Host: ai-edge-server:4566" http://127.0.0.1:4566/
-expect "8888 car-damage (relay, needs auth)" '401'    -H "Host: ai-edge-server:8888" http://127.0.0.1:8888/
-expect "3001 LUNAR (relay)"                 '200'     -H "Host: ai-edge-server:3001" http://127.0.0.1:3001/
-expect "3300 Gitea (relay)"                 '200'     -H "Host: ai-edge-server:3300" http://127.0.0.1:3300/
-expect "4310 office (relay, Host llm-server)" '303'   -H "Host: ai-edge-server:4310" http://127.0.0.1:4310/
-expect "8125 decision UI (relay, login)"    '401'     -H "Host: ai-edge-server:8125" http://127.0.0.1:8125/
-expect "8200 Puy API (relay, POST only)"    '501'     -H "Host: ai-edge-server:8200" http://127.0.0.1:8200/
-expect "8400 decision API (relay, key)"     '401'     -H "Host: ai-edge-server:8400" http://127.0.0.1:8400/
-expect "8766 AIShop voice (relay)"          '404'     -H "Host: ai-edge-server:8766" http://127.0.0.1:8766/
-expect "15173 Shipfox dashboard (relay)"    '200'     -H "Host: ai-edge-server:15173" http://127.0.0.1:15173/
-expect "16101 Shipfox API (relay)"          '404'     -H "Host: ai-edge-server:16101" http://127.0.0.1:16101/
-expect "18880 InsureAI trial (relay)"       '307'     -H "Host: ai-edge-server:18880" http://127.0.0.1:18880/
-expect "13000 floodwatch web (relay)"       '200'     -H "Host: ai-edge-server:13000" http://127.0.0.1:13000/
-expect "18000 floodwatch API (relay)"       '200'     -H "Host: ai-edge-server:18000" http://127.0.0.1:18000/api/system/data-readiness
-expect "8444 InsureAI Keycloak realm (relay)" '200'   -H "Host: $H:8444" http://127.0.0.1:18112/auth/realms/insureai
 BIN=$(mktemp); head -c 100000 /dev/urandom > "$BIN"
-expect "8888 binary POST passes WAF (401)"  '401'     -H "Host: ai-edge-server:8888" --data-binary @"$BIN" http://127.0.0.1:8888/predict
 expect "4566 binary PUT passes WAF (404)"   '404'     -H "Host: ai-edge-server:4566" -X PUT --data-binary @"$BIN" http://127.0.0.1:4566/aiedge-probe-nonexistent/x.bin
 rm -f "$BIN"
+# Relay-only ports were unpublished on 2026-12-10: nothing may listen there any
+# more (connection refused, curl exit != 0 / code 000).
+for p in 8888 3001 3300 4310 5173 8125 8200 8400 8766 15173 16101 18880 13000 18000 2322; do
+  got=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$p/" 2>/dev/null)
+  printf '%-44s %s (want closed)\n' "$p relay port closed" "${got:-conn-refused}"
+  [ "${got:-000}" = "000" ] || FAIL="$FAIL port-$p"
+done
+expect "8444 / -> 404 (relay retired)"      '404'     -H "Host: $H:8444" http://127.0.0.1:18112/
 # paperless (Funnel :443) and n8n (:5678) were added to the live config by hand (HAND_ADDED in
 # gw-gen.py), so they are checked only where those routers exist. The 403 is CrowdSec's WAF.
 if grep -q '^    aes-paperless:' "$W/routes.yaml.new"; then
@@ -145,8 +139,7 @@ if grep -q '^    local5678:' "$W/routes.yaml.new"; then
     expect "443 n8n /n8n/rest/login not routed" '404'     -X POST -H "Host: $H" -H "X-Forwarded-For: 149.154.160.10" http://127.0.0.1:18104/n8n/rest/login
   fi
 fi
-ssh2322=$(timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2322; head -c 7 <&3' 2>/dev/null)
-printf '%-44s %s (want SSH-2.0)\n' "2322 Gitea SSH (tcp)" "$ssh2322"; [ "$ssh2322" = "SSH-2.0" ] || FAIL="$FAIL ssh2322"
+# 2322 (Gitea SSH on llm-server) was unpublished with the other relays on 2026-12-10.
 if [ "$(docker inspect -f '{{.State.Running}}' portainer 2>/dev/null)" = true ]; then
   expect "admin 8094 portainer"             '200|30[1278]' -H "Host: $H" http://127.0.0.1:18106/
 else
