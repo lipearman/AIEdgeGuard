@@ -17,6 +17,7 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import urllib.request
@@ -45,22 +46,39 @@ LIST = "edgeguard-nuclei"
 APPROVED = WORK / "own-ip-exemption-approved"
 
 
-def nuclei(arguments, output=None, timeout=14400):
+def nuclei(arguments, output=None, timeout=600, stats=None):
     command = ["docker", "run", "--rm", "--name", "aiedge-nuclei", "--cpus", "0.5",
         "--memory", "1500m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--user", f"{os.getuid()}:{os.getgid()}", "--dns", "8.8.8.8", "--dns", "1.1.1.1",
         "-e", "HOME=/work/home", "-v", f"{WORK}:/work", IMAGE, "-ud", "/work/templates",
         *arguments]  # fmt: skip
-    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except BaseException:  # stopping the docker client does not stop the container
+        subprocess.run(["docker", "kill", "aiedge-nuclei"], capture_output=True)
+        raise
     if done.returncode:
         raise RuntimeError(done.stderr.strip()[-300:])
+    if stats:
+        (WORK / f"{stats}.stats").write_text(done.stdout + done.stderr)
     if output is None:
         return []
     path = WORK / output
     return [json.loads(x) for x in path.read_text().splitlines() if x] if path.exists() else []
 
 
-COMMON = ["-duc", "-ni", "-nc", "-silent", "-omit-raw", "-timeout", "15", "-retries", "1",
+def coverage(name) -> tuple[int, int, int]:
+    """Requests sent, planned and failed, from Nuclei's own last statistics line."""
+    last = {}
+    for line in (WORK / f"{name}.stats").read_text().splitlines():
+        if line.startswith("{") and '"requests"' in line:
+            last = json.loads(line)
+    return tuple(int(last.get(k) or 0) for k in ("requests", "total", "errors"))
+
+
+# All apps share one host name, so "skip a host after 30 errors" would silently
+# drop every app; -nmhe turns that off.
+COMMON = ["-nmhe", "-duc", "-ni", "-nc", "-silent", "-omit-raw", "-timeout", "15", "-retries", "1",
     "-etags", "dos,intrusive,fuzz,bruteforce,default-login", "-pt", "http",
     "-H", "User-Agent: Mozilla/5.0 (compatible; EdgeGuard-self-scan)"]  # fmt: skip
 
@@ -105,15 +123,22 @@ def main():
         (WORK / old).unlink(missing_ok=True)
     ip = public_ip()
     banned_before = banned(ip)
+    incomplete = []
     allow(ip)
     try:
         # Two sets: exploited-in-the-wild CVEs, and exposed files / bad settings.
-        for name, choice in (
-            ("kev", ["-tags", "kev", "-severity", "high,critical"]),
-            ("exposure", ["-tags", "exposure,misconfig", "-severity", "medium,high,critical"]),
+        # Together they end before the exemption does (5 hours).
+        for name, choice, limit in (
+            ("kev", ["-tags", "kev", "-severity", "high,critical"], 6000),
+            ("exposure", ["-tags", "exposure,misconfig", "-severity", "medium,high,critical"], 11000),
         ):
             nuclei([*COMMON, *choice, "-l", "/work/targets.txt", "-rl", "10", "-c", "5",
-                    "-jsonl-export", f"/work/{name}.jsonl"])  # fmt: skip
+                    "-stats", "-sj", "-si", "30",
+                    "-jsonl-export", f"/work/{name}.jsonl"], None, limit, name)  # fmt: skip
+            sent, planned, errors = coverage(name)
+            print(f"{name}: {sent}/{planned} requests, {errors} errors", flush=True)
+            if not planned or sent < planned * 0.9 or errors > sent * 0.2:
+                incomplete.append(name)
     finally:
         disallow()
     found = {}
@@ -150,13 +175,14 @@ def main():
                 "blocked_by_waf": not reachable,
              }, [c.upper() for c in cves])  # fmt: skip
         print(severity, template, asset_of(url), "waf:", "passed" if reachable else "blocked", flush=True)
-    status("nuclei", True, f"{len(APPS)} public apps checked, {len(found)} findings, {len(passed_waf)} pass the WAF")
+    status("nuclei", not incomplete, ("INCOMPLETE SCAN, " if incomplete else "") + f"{len(APPS)} public apps checked, {len(found)} findings, {len(passed_waf)} pass the WAF")
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     for name in ("templates", "home"):
         (WORK / name).mkdir(parents=True, exist_ok=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so the exemption is removed
     if not APPROVED.exists():
         sys.exit(f"Not run: the owner has not approved the temporary exemption ({APPROVED})")
     with (WORK / ".lock").open("w") as lock:
