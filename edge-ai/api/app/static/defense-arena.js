@@ -263,8 +263,13 @@ function connect(layer) {
   };
 }
 
+const ALLOWED_WINDOWS = ["1h", "4h", "24h"];
+const WINDOW_PARAM = ALLOWED_WINDOWS.includes(new URLSearchParams(location.search).get("window")) ? new URLSearchParams(location.search).get("window") : "1h";
+
 async function get(path) {
-  const response = await fetch(new URL(path, api), {
+  const url = new URL(path, api);
+  if (path.startsWith("arena/summary")) url.searchParams.set("window", WINDOW_PARAM);
+  const response = await fetch(url, {
     cache: "no-store",
     signal: AbortSignal.timeout(8000),
   });
@@ -342,3 +347,23 @@ setInterval(() => {
   refreshSummary();
   refreshVisibility();
 }, 30000);
+
+// Time-window selector
+(function () {
+  const bar = byId("windowSelect");
+  if (!bar) return;
+  const buttons = [...bar.querySelectorAll("button[data-window]")];
+  const mark = () => buttons.forEach((b) => {
+    const active = b.dataset.window === WINDOW_PARAM;
+    b.style.background = active ? "currentColor" : "transparent";
+    b.style.color = active ? "var(--page-bg,#111)" : "inherit";
+    b.setAttribute("aria-pressed", String(active));
+  });
+  mark();
+  buttons.forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.window === WINDOW_PARAM) return;
+    const url = new URL(location.href);
+    url.searchParams.set("window", b.dataset.window);
+    location.replace(url.href);
+  }));
+})();

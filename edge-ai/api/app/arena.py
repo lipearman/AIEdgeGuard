@@ -19,10 +19,11 @@ async def page():
 
 
 @router.get("/api/v1/gateway-flow/arena/summary")
-async def summary(response: Response):
+async def summary(response: Response, window: str = "1h"):
     response.headers["Cache-Control"] = "no-store"
     end = datetime.now(UTC)
-    start = end - timedelta(hours=1)
+    hours = {"1h": 1, "4h": 4, "24h": 24}.get(window, 1)
+    start = end - timedelta(hours=hours)
     period = (start, end)
     async with await db._connect() as conn:
         await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -57,6 +58,7 @@ async def summary(response: Response):
     return {
         "start": start,
         "end": end,
+        "window": window,
         "requests": requests,
         "waf_block": blocked,
         "ids": counts.get("suricata", 0),
