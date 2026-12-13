@@ -1,4 +1,4 @@
-"""Thin client for the existing host Ollama service.
+"""Model access for the agents: host Ollama, or openai_client when configured.
 
 The llm-server runs Ollama as a systemd service on port 11434. Containers
 reach it via host.docker.internal (see extra_hosts in docker-compose.yml).
@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from app.config import settings
+from app.integrations import openai_client
 
 ANALYSIS_TIMEOUT = 180.0  # 9B models on RTX 2060 can be slow on long prompts
 _model_catalog = {}
@@ -20,6 +21,8 @@ _model_catalog_lock = asyncio.Lock()
 
 async def model_metadata(model):
     """Observed tag digest, explicitly not an attestation of the running model."""
+    if settings.external_llm:
+        return openai_client.metadata()
     global _model_catalog, _model_catalog_at
     now = datetime.now(UTC)
     if _model_catalog_at is None or now - _model_catalog_at > timedelta(seconds=60):
@@ -62,6 +65,8 @@ async def model_metadata(model):
 
 
 async def list_models() -> list[str]:
+    if settings.external_llm:
+        return await openai_client.list_models()
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(f"{settings.ollama_url}/api/tags")
         resp.raise_for_status()
@@ -90,12 +95,19 @@ async def embed_many(texts: list[str]) -> list[list[float]]:
     return out
 
 
-async def chat_json(system_prompt: str, user_content: str) -> dict:
+async def chat_json(
+    system_prompt: str, user_content: str, operator: bool = True
+) -> dict:
     """Single-turn chat that must return a JSON object.
 
     Uses Ollama's `format: "json"` to force JSON output and low temperature
-    for deterministic analysis.
+    for deterministic analysis. operator=False marks unattended calls, which
+    may not use the part of the external daily limit reserved for people.
     """
+    if settings.external_llm:
+        return await openai_client.chat_json(
+            system_prompt, user_content, ANALYSIS_TIMEOUT, operator
+        )
     metadata = await model_metadata(settings.ollama_model)
     payload = {
         "model": settings.ollama_model,

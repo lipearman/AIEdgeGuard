@@ -70,7 +70,10 @@
       if (entries.includes(current)) $("triageModel").value = current;
       else $("triageModel").value = data.default_model;
       $("triageConfigStatus").textContent =
-        "Local Ollama · cache " +
+        (data.external_host
+          ? "External AI: " + data.external_host + " (redacted input)"
+          : "Local Ollama") +
+        " · cache " +
         data.cache_ttl / 60 +
         " min · model selection applies to this session only";
       configLoaded = true;
@@ -169,7 +172,7 @@
     stop();
     payloadAbort?.abort();
     selected = row;
-    $("triageModelInfo").textContent = "Not generated · local Ollama";
+    $("triageModelInfo").textContent = "Not generated";
     $("triageProvenanceBody").textContent = "Not generated";
     document
       .querySelectorAll(".triage-alert")
@@ -186,7 +189,7 @@
       "Selected: " + row.reason + "\n\nกด Stream analysis เพื่อสร้างรายงาน";
     $("triagePayload").open = false;
     $("triagePayloadBody").textContent =
-      "Inspect cleaned payload เพื่อดูข้อมูลที่จะส่งให้ Ollama";
+      "Inspect cleaned payload เพื่อดูข้อมูลที่จะส่งให้ AI";
     $("triagePayloadStats").textContent = "";
     status("Ready · recommendations only");
     controls();
@@ -227,7 +230,7 @@
     const controller = streamAbort;
     $("triageReport").textContent = "";
     $("triageModelInfo").textContent = "Connecting · awaiting model metadata";
-    status("Connecting to local Ollama…");
+    status("Connecting to the AI model…");
     let timer = setTimeout(() => controller.abort("timeout"), 240000),
       terminal = false;
     try {

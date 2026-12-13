@@ -49,7 +49,7 @@ const tabs = {
   ],
   triage: [
     "AI alert triage copilot",
-    "Wazuh SIEM evidence · Local Ollama streaming analysis",
+    "Wazuh SIEM evidence · streaming AI analysis",
   ],
   requests: ["HTTP request explorer", "Retained gateway access-log history"],
   incidents: ["Incident center", "HTTP-WAF · Network-IDS · Host-EDR evidence"],

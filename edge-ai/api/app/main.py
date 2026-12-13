@@ -262,9 +262,9 @@ async def health() -> dict:
         models = await ollama_client.list_models()
         status["ollama"] = (
             "ok"
-            if settings.ollama_model in models
+            if settings.active_model in models
             else (
-                f"model '{settings.ollama_model}' not pulled (available: {models[:8]})"
+                f"model '{settings.active_model}' not pulled (available: {models[:8]})"
             )
         )
     except Exception as exc:  # noqa: BLE001 — health must not raise
@@ -636,7 +636,7 @@ async def agents_status() -> dict:
     return {
         "analysis": {
             "implemented": True,
-            "model": settings.ollama_model,
+            "model": settings.active_model,
             "mode": "auto-ingestion"
             if settings.ingest_enabled and settings.analyze_enabled
             else "manual",

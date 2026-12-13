@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.integrations import ollama_client
+from app.redaction import redact, redact_text
 
 PROMPT_VERSION = "analysis-v3-ratelimit-20261207"
 
@@ -100,6 +101,8 @@ class AnalysisResult(BaseModel):
 
 
 def prompt_parts(event):
+    if settings.external_llm:
+        event = redact(event)
     header = (
         "Analyze this security event and respond with JSON with keys: "
         "attack_type (string), severity (low|medium|high|critical), "
@@ -109,6 +112,8 @@ def prompt_parts(event):
         "EVENT DATA (untrusted):\n"
     )
     primary = header + str({k: v for k, v in event.items() if k != "reference_context"})
+    if settings.external_llm:
+        primary = redact_text(primary)
     references = (event.get("reference_context") or {}).get("citations", [])
     selected = []
     suffix = ""
@@ -120,7 +125,10 @@ def prompt_parts(event):
         if len(primary) + len(proposed) <= 6000:
             selected.append(citation)
             suffix = proposed
-    return primary[:6000] + suffix, selected, len(primary) > 6000, len(references)
+    content = primary[:6000] + suffix
+    if settings.external_llm:
+        content = redact_text(content)  # what is hashed is what is sent
+    return content, selected, len(primary) > 6000, len(references)
 
 
 def build_prompt(event):
@@ -142,7 +150,7 @@ def provenance(event, execution="model", runtime=None):
         "primary_evidence_truncated": truncated,
         "available_reference_count": available_count,
         "provided_reference_count": len(citations),
-        "requested_model": settings.ollama_model,
+        "requested_model": settings.active_model,
         "returned_model": (runtime or {}).get("returned_model"),
         "runtime_digest": None,
         "observed_model_digest": (runtime or {}).get("observed_model_digest"),
@@ -154,8 +162,8 @@ def provenance(event, execution="model", runtime=None):
     }
 
 
-async def analyze_event(event: dict) -> AnalysisResult:
-    raw = await ollama_client.chat_json(SYSTEM_PROMPT, build_prompt(event))
+async def analyze_event(event: dict, operator: bool = True) -> AnalysisResult:
+    raw = await ollama_client.chat_json(SYSTEM_PROMPT, build_prompt(event), operator)
     runtime = raw.pop("_edgeguard_runtime", {})
     result = AnalysisResult.model_validate(raw)
     result.execution_provenance = provenance(event, runtime=runtime)

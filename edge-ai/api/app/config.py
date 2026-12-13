@@ -1,5 +1,8 @@
 """Application settings (12-factor style, loaded from environment)."""
 
+from typing import Literal
+
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,6 +12,18 @@ class Settings(BaseSettings):
     # --- AI runtime (existing host Ollama on the llm-server) ---
     ollama_url: str = "http://host.docker.internal:11434"
     ollama_model: str = "qwen3.5:9b"
+
+    # --- External LLM (optional) ---
+    # "ollama" keeps every event on our own machines. "openai" sends REDACTED
+    # events (app/redaction.py) to an OpenAI-compatible provider.
+    llm_provider: Literal["ollama", "openai"] = "ollama"
+    llm_base_url: str = ""  # https only, e.g. https://api.example.com/v1
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = ""
+    llm_daily_limit: int = 200  # calls per UTC day, all features together
+    llm_operator_reserve: int = 40  # of those, kept for operator requests
+    # Our own public ranges (comma-separated CIDR). Private ranges are always hidden.
+    llm_redact_networks: str = ""
 
     # --- CrowdSec LAPI ---
     crowdsec_lapi_url: str = "http://crowdsec:8080"
@@ -81,6 +96,14 @@ class Settings(BaseSettings):
     wazuh_api_user: str = ""
     wazuh_api_password: str = ""
     wazuh_api_verify_tls: bool = False  # the manager's API cert is self-signed by default
+
+    @property
+    def external_llm(self) -> bool:
+        return self.llm_provider == "openai"
+
+    @property
+    def active_model(self) -> str:
+        return self.llm_model if self.external_llm else self.ollama_model
 
 
 settings = Settings()
