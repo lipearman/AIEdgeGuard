@@ -27,8 +27,10 @@ def emit(tool, severity, title, asset, fingerprint, evidence, cves=()):
         "cves": sorted(set(cves))[:40],
         "evidence": evidence,
     }
-    with (SPOOL / f"{tool}.jsonl").open("a", encoding="utf-8") as handle:
+    path = SPOOL / f"{tool}.jsonl"
+    with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    path.chmod(0o644)  # the API reads it as another user, whatever our umask
 
 
 def status(tool, ok, detail):

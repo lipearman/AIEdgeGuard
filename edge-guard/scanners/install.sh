@@ -37,6 +37,7 @@ L=$B/logs; mkdir -p "$L"
   echo "* * * * * bash $S/housekeeping.sh >/dev/null 2>&1 # edgeguard-scanners"
   echo "5 20 * * * bash $S/housekeeping.sh daily >> $L/housekeeping.log 2>&1 # edgeguard-scanners"
   echo "15 20 * * * cd $S && nice -n 15 python3 trivy_scan.py > $L/trivy.log 2>&1 # edgeguard-scanners"
-  echo "0 22 * * 6 cd $S && nice -n 15 python3 nuclei_scan.py > $L/nuclei.log 2>&1 # edgeguard-scanners"
+  # Only once the owner has approved it; see nuclei_scan.py.
+  [ ! -e "$B/nuclei/own-ip-exemption-approved" ] || echo "0 22 * * 6 cd $S && nice -n 15 python3 nuclei_scan.py > $L/nuclei.log 2>&1 # edgeguard-scanners"
 } | crontab -
 echo "installed"

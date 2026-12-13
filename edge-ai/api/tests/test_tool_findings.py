@@ -116,6 +116,32 @@ class ToolFindingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await telemetry.ingest_once(redis), 2)
                 self.assertEqual(await telemetry.ingest_once(redis), 0)
 
+    async def test_unreadable_file_does_not_stop_other_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "falco").mkdir()
+            Path(directory, "findings").mkdir()
+            Path(directory, "falco", "events.jsonl").write_text(json.dumps(FALCO) + "\n")
+            Path(directory, "findings", "trivy.jsonl").write_text(json.dumps(TRIVY) + "\n")
+            read = telemetry.read_batch
+
+            def denied(path, offset):
+                if path.name == "events.jsonl":
+                    raise PermissionError(path)
+                return read(path, offset)
+
+            redis = AsyncMock()
+            redis.get.return_value = None
+            insert = AsyncMock(return_value=1)
+            with (
+                patch.object(telemetry.settings, "sensor_directory", directory),
+                patch.object(telemetry.settings, "wazuh_alerts_path", directory + "/none"),
+                patch.object(telemetry, "read_batch", denied),
+                patch.object(telemetry.db, "insert_incident", insert),
+                patch.object(tool_findings.db, "known_exploited", AsyncMock(return_value=[])),
+            ):
+                self.assertEqual(await telemetry.ingest_once(redis), 1)
+            self.assertEqual(insert.await_args.args[0]["source"], "trivy")
+
     def test_status_is_stale_when_a_tool_stops_reporting(self):
         now = datetime.now(UTC)
         with tempfile.TemporaryDirectory() as directory:

@@ -6,7 +6,10 @@ guesses passwords or changes data, and no third-party callback server.
 
 Pass 1 runs with our own public IP on a temporary CrowdSec allowlist, so the apps
 themselves are tested. Pass 2 repeats only what was found, without the allowlist,
-to show whether the WAF stops it.
+to show whether the WAF stops it. A ban that pass 2 causes for our own IP is removed.
+
+Because this exempts our own IP from CrowdSec for a while, it runs only after the owner
+has agreed: touch ~/aiedge-security/nuclei/own-ip-exemption-approved, then install.sh.
 """
 
 import fcntl
@@ -39,6 +42,7 @@ APPS = {
 }
 CROWDSEC = ["docker", "exec", "aiedge-gateway-crowdsec-1", "cscli"]
 LIST = "edgeguard-nuclei"
+APPROVED = WORK / "own-ip-exemption-approved"
 
 
 def nuclei(arguments, output=None, timeout=14400):
@@ -78,6 +82,14 @@ def disallow():
     subprocess.run([*CROWDSEC, "allowlists", "delete", LIST], capture_output=True)
 
 
+def banned(ip) -> bool:
+    done = subprocess.run(
+        [*CROWDSEC, "decisions", "list", "--ip", ip, "-o", "json"],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    return bool(json.loads(done.stdout or "null"))
+
+
 def asset_of(url: str) -> str:
     path = "/" + re.sub(r"^https?://[^/]+/?", "", url)
     for prefix in sorted(APPS, key=len, reverse=True):
@@ -91,7 +103,9 @@ def main():
     (WORK / "targets.txt").write_text("".join(f"https://{HOST}{p}\n" for p in APPS))
     for old in ("found.jsonl", "waf.jsonl", "again.txt"):
         (WORK / old).unlink(missing_ok=True)
-    allow(public_ip())
+    ip = public_ip()
+    banned_before = banned(ip)
+    allow(ip)
     try:
         # Two sets: exploited-in-the-wild CVEs, and exposed files / bad settings.
         for name, choice in (
@@ -110,12 +124,16 @@ def main():
             found[(item["template-id"], item.get("matched-at", ""))] = item
         path.unlink(missing_ok=True)
     passed_waf = set()
-    for template, url in found:
-        again = nuclei([*COMMON, "-id", template, "-u", url, "-rl", "2",
-                        "-jsonl-export", "/work/waf.jsonl"], "waf.jsonl", 600)  # fmt: skip
-        if again:
-            passed_waf.add((template, url))
-        (WORK / "waf.jsonl").unlink(missing_ok=True)
+    try:
+        for template, url in found:
+            again = nuclei([*COMMON, "-id", template, "-u", url, "-rl", "2",
+                            "-jsonl-export", "/work/waf.jsonl"], "waf.jsonl", 600)  # fmt: skip
+            if again:
+                passed_waf.add((template, url))
+            (WORK / "waf.jsonl").unlink(missing_ok=True)
+    finally:
+        if not banned_before and banned(ip):
+            subprocess.run([*CROWDSEC, "decisions", "delete", "--ip", ip], capture_output=True)
     for (template, url), item in found.items():
         info = item.get("info") or {}
         reachable = (template, url) in passed_waf
@@ -139,6 +157,8 @@ if __name__ == "__main__":
     os.umask(0o077)
     for name in ("templates", "home"):
         (WORK / name).mkdir(parents=True, exist_ok=True)
+    if not APPROVED.exists():
+        sys.exit(f"Not run: the owner has not approved the temporary exemption ({APPROVED})")
     with (WORK / ".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
