@@ -1,7 +1,9 @@
-"""Weekly Nuclei scan of our own public apps, from the outside.
+"""Weekly Nuclei scan of our own public apps.
 
-The scan leaves this server and comes back through the public Funnel address, so
-it sees what a stranger sees. Detection templates only: nothing that floods,
+Pass 1 talks to the gateway port that Tailscale Funnel itself uses: same routes, same
+WAF, same client address (ours). It does not go through the Funnel relays, which start
+dropping our connections after a few thousand requests. Pass 2 does come from the
+internet. Detection templates only: nothing that floods,
 guesses passwords or changes data, and no third-party callback server.
 
 Pass 1 runs with our own public IP on a temporary CrowdSec allowlist, so the apps
@@ -28,6 +30,8 @@ from common import emit, status
 IMAGE = "projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb"
 WORK = Path.home() / "aiedge-security/nuclei"
 HOST = "ai-edge-server.tail923b9a.ts.net"
+PUBLIC = f"https://{HOST}"
+ENTRY = f"http://{HOST}:18104"  # published on 127.0.0.1 only; what Funnel forwards to
 APPS = {
     "/": "gateway",
     "/AIEdgeGuard/": "aiedgeguard",
@@ -46,12 +50,16 @@ LIST = "edgeguard-nuclei"
 APPROVED = WORK / "own-ip-exemption-approved"
 
 
-def nuclei(arguments, output=None, timeout=600, stats=None):
+def nuclei(arguments, output=None, timeout=600, stats=None, local_as=None):
     command = ["docker", "run", "--rm", "--name", "aiedge-nuclei", "--cpus", "0.5",
         "--memory", "1500m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--user", f"{os.getuid()}:{os.getgid()}", "--dns", "8.8.8.8", "--dns", "1.1.1.1",
+        "--user", f"{os.getuid()}:{os.getgid()}", 
+        *(["--network", "host", "--add-host", f"{HOST}:127.0.0.1"] if local_as
+          else ["--dns", "8.8.8.8", "--dns", "1.1.1.1"]),
         "-e", "HOME=/work/home", "-v", f"{WORK}:/work", IMAGE, "-ud", "/work/templates",
         *arguments]  # fmt: skip
+    if local_as:  # the same headers Funnel adds
+        command += ["-H", f"X-Forwarded-For: {local_as}", "-H", "X-Forwarded-Proto: https"]
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except BaseException:  # stopping the docker client does not stop the container
@@ -108,17 +116,18 @@ def banned(ip) -> bool:
     return bool(json.loads(done.stdout or "null"))
 
 
-def asset_of(url: str) -> str:
+def app_path(url: str) -> str:
     path = "/" + re.sub(r"^https?://[^/]+/?", "", url)
-    for prefix in sorted(APPS, key=len, reverse=True):
-        if path.startswith(prefix):
-            return APPS[prefix]
-    return "gateway"
+    return next(p for p in sorted(APPS, key=len, reverse=True) if path.startswith(p))
+
+
+def asset_of(url: str) -> str:
+    return APPS[app_path(url)]
 
 
 def main():
     nuclei(["-ut"])
-    (WORK / "targets.txt").write_text("".join(f"https://{HOST}{p}\n" for p in APPS))
+    (WORK / "targets.txt").write_text("".join(f"{ENTRY}{p}\n" for p in APPS))
     for old in ("found.jsonl", "waf.jsonl", "again.txt"):
         (WORK / old).unlink(missing_ok=True)
     ip = public_ip()
@@ -134,7 +143,7 @@ def main():
         ):
             nuclei([*COMMON, *choice, "-l", "/work/targets.txt", "-rl", "10", "-c", "5",
                     "-stats", "-sj", "-si", "30",
-                    "-jsonl-export", f"/work/{name}.jsonl"], None, limit, name)  # fmt: skip
+                    "-jsonl-export", f"/work/{name}.jsonl"], None, limit, name, ip)  # fmt: skip
             sent, planned, errors = coverage(name)
             print(f"{name}: {sent}/{planned} requests, {errors} errors", flush=True)
             if not planned or sent < planned * 0.9 or errors > sent * 0.2:
@@ -146,12 +155,15 @@ def main():
         path = WORK / f"{name}.jsonl"
         for line in path.read_text().splitlines() if path.exists() else []:
             item = json.loads(line)
-            found[(item["template-id"], item.get("matched-at", ""))] = item
+            url = re.sub(r"^https?://[^/]+", PUBLIC, item.get("matched-at") or item["url"])
+            found[(item["template-id"], url)] = item
         path.unlink(missing_ok=True)
+    print(f"{len(found)} matches; repeating them from the internet", flush=True)
     passed_waf = set()
     try:
         for template, url in found:
-            again = nuclei([*COMMON, "-id", template, "-u", url, "-rl", "2",
+            target = PUBLIC + app_path(url)  # the template adds its own path
+            again = nuclei([*COMMON, "-id", template, "-u", target, "-rl", "2",
                             "-jsonl-export", "/work/waf.jsonl"], "waf.jsonl", 600)  # fmt: skip
             if again:
                 passed_waf.add((template, url))
