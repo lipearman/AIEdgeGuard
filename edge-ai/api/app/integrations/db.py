@@ -251,6 +251,22 @@ async def list_unqueued(limit: int = 100) -> list[dict]:
         return [{"event_id": row[0]} for row in await cur.fetchall()]
 
 
+async def requeue_skipped(sources: list[str]) -> int:
+    """Give findings skipped by an earlier day's LLM limit another turn."""
+    async with await _connect() as conn:
+        cur = await conn.execute(
+            """
+            UPDATE incidents SET analysis = NULL, analyzed_at = NULL, queued_at = NULL
+             WHERE source = ANY(%s) AND created_at > now() - interval '7 days'
+               AND analysis->'execution_provenance'->>'execution' = 'skipped_daily_limit'
+               AND analyzed_at < date_trunc('day', now(), 'UTC')
+            """,
+            (sources,),
+        )
+        await conn.commit()
+        return cur.rowcount
+
+
 async def mark_queued(alert_id: str) -> None:
     async with await _connect() as conn:
         await conn.execute(

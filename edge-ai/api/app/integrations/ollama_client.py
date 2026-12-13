@@ -96,17 +96,21 @@ async def embed_many(texts: list[str]) -> list[list[float]]:
 
 
 async def chat_json(
-    system_prompt: str, user_content: str, operator: bool = True
+    system_prompt: str,
+    user_content: str,
+    operator: bool = True,
+    tool_finding: bool = False,
 ) -> dict:
     """Single-turn chat that must return a JSON object.
 
     Uses Ollama's `format: "json"` to force JSON output and low temperature
     for deterministic analysis. operator=False marks unattended calls, which
-    may not use the part of the external daily limit reserved for people.
+    may not use the part of the external daily limit reserved for people;
+    tool_finding=True lets one use the part kept for our own scanners.
     """
     if settings.external_llm:
         return await openai_client.chat_json(
-            system_prompt, user_content, ANALYSIS_TIMEOUT, operator
+            system_prompt, user_content, ANALYSIS_TIMEOUT, operator, tool_finding
         )
     metadata = await model_metadata(settings.ollama_model)
     payload = {

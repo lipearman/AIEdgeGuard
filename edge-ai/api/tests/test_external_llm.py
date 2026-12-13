@@ -206,13 +206,21 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
                 return True
 
         with (
-            external(llm_daily_limit=200, llm_operator_reserve=40),
+            external(llm_daily_limit=200, llm_operator_reserve=40, llm_tools_reserve=30),
             patch.object(openai_client.aioredis, "from_url", lambda *a, **k: Redis()),
         ):
             with self.assertRaises(openai_client.LLMBudgetExceeded):
                 await openai_client._spend(operator=False)
             self.assertEqual(Redis.used, 160)
+            with self.assertRaises(openai_client.LLMBudgetExceeded):
+                await openai_client._spend(operator=False, tool_finding=True)
             await openai_client._spend(operator=True)
+            # Logs stop at 130, scanner findings may go on to 160.
+            Redis.used = 130
+            with self.assertRaises(openai_client.LLMBudgetExceeded):
+                await openai_client._spend(operator=False)
+            await openai_client._spend(operator=False, tool_finding=True)
+            self.assertEqual(Redis.used, 131)
 
     async def test_failure_pauses_calls_and_hides_key(self):
         transport = Transport(httpx.Response(401, json={"error": "bad key"}))

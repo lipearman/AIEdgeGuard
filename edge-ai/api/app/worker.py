@@ -266,7 +266,10 @@ async def _process(r, msg_id, fields) -> None:
     force = False
     skipped = False
     try:
-        result = await asyncio.wait_for(analyze_event(event, operator=False), timeout=120.0)
+        result = await asyncio.wait_for(
+            analyze_event(event, operator=False, tool_finding=incident.get("source") in KINDS),
+            timeout=120.0,
+        )
         analysis = result.model_dump()
         summary = f"{result.attack_type} ({result.severity}, conf {result.confidence})"
         sys.stderr.write(f"[worker] {alert_id}: llm done -> {summary}\n")

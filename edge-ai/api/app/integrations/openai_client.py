@@ -44,10 +44,12 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {settings.llm_api_key.get_secret_value()}"}
 
 
-async def _spend(operator: bool) -> None:
+async def _spend(operator: bool, tool_finding: bool = False) -> None:
     limit = settings.llm_daily_limit
     if not operator:
         limit -= settings.llm_operator_reserve
+        if not tool_finding:  # a busy network log must not use up every analysis
+            limit -= settings.llm_tools_reserve
     key = f"edge:llm:calls:{datetime.now(UTC):%Y%m%d}"
     try:
         async with aioredis.from_url(
@@ -121,10 +123,12 @@ async def list_models() -> list[str]:
     return [settings.llm_model] if settings.llm_model in _catalog[1] else []
 
 
-async def chat_json(system: str, user: str, timeout: float, operator: bool) -> dict:
+async def chat_json(
+    system: str, user: str, timeout: float, operator: bool, tool_finding: bool = False
+) -> dict:
     base = _base()
     _check_cooldown()
-    await _spend(operator)
+    await _spend(operator, tool_finding)
     body = _body(system, user, response_format={"type": "json_object"})
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10)) as client:

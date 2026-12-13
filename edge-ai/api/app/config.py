@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_daily_limit: int = 200  # calls per UTC day, all features together
     llm_operator_reserve: int = 40  # of those, kept for operator requests
+    llm_tools_reserve: int = 30  # and kept for findings of our own scanners
     # Our own public ranges (comma-separated CIDR). Private ranges are always hidden.
     llm_redact_networks: str = ""
 

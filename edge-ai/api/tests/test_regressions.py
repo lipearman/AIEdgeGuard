@@ -141,6 +141,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         redis = AsyncMock()
         redis.xadd.side_effect = [RuntimeError("Redis offline"), "1-0"]
         with (
+            patch.object(db, "requeue_skipped", return_value=0),
             patch.object(db, "list_unqueued", return_value=[{"event_id": "persisted"}]),
             patch.object(db, "mark_queued") as marked,
         ):

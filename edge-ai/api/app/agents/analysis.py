@@ -169,8 +169,12 @@ def provenance(event, execution="model", runtime=None):
     }
 
 
-async def analyze_event(event: dict, operator: bool = True) -> AnalysisResult:
-    raw = await ollama_client.chat_json(SYSTEM_PROMPT, build_prompt(event), operator)
+async def analyze_event(
+    event: dict, operator: bool = True, tool_finding: bool = False
+) -> AnalysisResult:
+    raw = await ollama_client.chat_json(
+        SYSTEM_PROMPT, build_prompt(event), operator, tool_finding
+    )
     runtime = raw.pop("_edgeguard_runtime", {})
     result = AnalysisResult.model_validate(raw)
     result.execution_provenance = provenance(event, runtime=runtime)
