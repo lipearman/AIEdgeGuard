@@ -43,7 +43,14 @@ button { font: inherit; }
   align-items: center; min-height: 560px; margin-top: 18px;
 }
 .af-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.af-links path { fill: none; stroke-linecap: round; transition: opacity .2s, stroke .2s; }
+.af-links path { fill: none; stroke-linecap: round; transition: opacity .25s, stroke-width .25s; }
+.af-links .ribbon { stroke-linecap: butt; }
+.af-links .line { opacity: .75; }
+.af-links .line.spot { opacity: 1; stroke-width: 2.4; }
+.af-links .ribbon.spot { filter: saturate(1.6) brightness(.95); }
+.af-links .dot { opacity: .85; }
+.af-links .comet { filter: drop-shadow(0 0 4px currentColor); }
+.af-stage.is-focus .af-links .line:not([data-dim]) { opacity: 1; stroke-width: 2.2; }
 .af-links .dot { transition: opacity .2s; }
 .af-stage.is-focus .af-links [data-dim] { opacity: .08; }
 
