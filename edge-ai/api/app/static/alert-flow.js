@@ -28,6 +28,20 @@ const TOP_SOURCES = 6;
 const api = new URL("api/v1/", location.href);
 const svgNS = "http://www.w3.org/2000/svg";
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const motionButton = document.getElementById("af-motion");
+// Follows the system setting until the person chooses on this page.
+function motionOn() {
+  const saved = localStorage.getItem("af-motion");
+  return saved ? saved === "on" : !reduceMotion.matches;
+}
+function applyMotion() {
+  const on = motionOn();
+  document.body.classList.toggle("motion-off", !on);
+  motionButton.setAttribute("aria-pressed", String(on));
+  motionButton.textContent = `ภาพเคลื่อนไหว: ${on ? "เปิด" : "ปิด"}`;
+  motionButton.setAttribute("aria-label", motionButton.textContent);
+  motionButton.title = localStorage.getItem("af-motion") ? "เลือกเองในหน้านี้" : "ตามการตั้งค่าของเครื่อง";
+}
 
 const stage = document.getElementById("af-stage");
 const links = document.getElementById("af-links");
@@ -161,7 +175,7 @@ function path(d, width, color, attrs) {
 }
 
 function dots(p, id, n, total, color, attrs) {
-  if (reduceMotion.matches || !n) return;
+  if (!motionOn() || !n) return;
   const count = Math.min(4, 1 + Math.floor(Math.log10(n + 1)));
   const duration = 3.2 + (1 - Math.min(1, n / Math.max(total, 1))) * 2.5;
   for (let i = 0; i < count; i += 1) {
@@ -191,35 +205,51 @@ function draw() {
   const core = document.querySelector(".af-core").getBoundingClientRect();
   const cx = core.left + core.width / 2 - base.left;
   const cy = core.top + core.height / 2 - base.top;
-  const r = core.width / 2 + 14;
+  const outer = core.width / 2;            // outer dotted ring
+  const inner = core.width * 0.36;          // lines end under the middle ring
   const total = Math.max(data.total, 1);
   const width = (n) => (n ? 1.4 + 15 * Math.sqrt(n / total) : 1);
   state.width = width;
-  const spread = (i, count) => (count < 2 ? 0 : ((i / (count - 1)) - 0.5) * r * 1.1);
+  // Stack the lines into one band where they meet the engine, thickest in the middle.
+  const band = (widths) => {
+    const gap = 1.5;
+    const height = widths.reduce((sum, w) => sum + w, 0) + gap * (widths.length - 1);
+    const scale = Math.min(1, (core.height * 0.62) / Math.max(height, 1));
+    let y = cy - (height * scale) / 2;
+    return widths.map((w) => {
+      const at = y + (w * scale) / 2;
+      y += (w + gap) * scale;
+      return at;
+    });
+  };
 
+  const sourceY = band(state.sources.map((item) => width(item.total)));
   state.sources.forEach((item, i) => {
     const anchor = sourceList.querySelector(`[data-source="${CSS.escape(item.source)}"] .anchor`);
     const a = point(anchor, "right");
-    const bx = cx - r;
-    const by = cy + spread(i, state.sources.length);
-    const mid = (a.x + bx) / 2;
+    const edge = cx - outer - 18;
+    const by = sourceY[i];
+    const mid = (a.x + edge) / 2;
     const id = `src-${i}`;
-    const p = path(`M${a.x},${a.y} C${mid},${a.y} ${mid},${by} ${bx},${by}`, width(item.total), "#c9ced6", {
+    const color = sourceMeta(item.source, item)[2];
+    const p = path(`M${a.x},${a.y} C${mid},${a.y} ${mid},${by} ${edge},${by} L${cx - inner},${by}`, width(item.total), "#c9ced6", {
       id, "data-source": item.source, opacity: "0.85",
     });
-    dots(p, id, item.total, total, sourceMeta(item.source, item)[2], { "data-source": item.source });
+    dots(p, id, item.total, total, color, { "data-source": item.source });
   });
 
+  const outcomeY = band(data.outcomes.map((outcome) => width(outcome.count)));
   data.outcomes.forEach((outcome, j) => {
     const anchor = outcomeList.querySelector(`[data-outcome="${outcome.key}"] .anchor`);
     const b = point(anchor, "left");
-    const ax = cx + r;
-    const ay = cy + spread(j, data.outcomes.length);
-    const mid = (ax + b.x) / 2;
+    const edge = cx + outer + 18;
+    const ay = outcomeY[j];
+    const mid = (edge + b.x) / 2;
     const color = outcome.count ? OUTCOMES[outcome.key][2] : "#dfe3e8";
     const id = `out-${j}`;
-    const p = path(`M${ax},${ay} C${mid},${ay} ${mid},${b.y} ${b.x},${b.y}`, width(outcome.count), color, {
+    const p = path(`M${cx + inner},${ay} L${edge},${ay} C${mid},${ay} ${mid},${b.y} ${b.x},${b.y}`, width(outcome.count), color, {
       id, "data-outcome": outcome.key, opacity: outcome.count ? "0.55" : "0.9",
+      ...(outcome.count ? {} : { "stroke-dasharray": "2 5" }),
     });
     dots(p, id, outcome.count, total, color, { "data-outcome": outcome.key });
   });
@@ -316,6 +346,14 @@ for (const button of document.querySelectorAll("[data-window]")) {
     load();
   });
 }
+applyMotion();
+motionButton.addEventListener("click", () => {
+  localStorage.setItem("af-motion", motionOn() ? "off" : "on");
+  applyMotion();
+  draw();
+  applyFocus();
+});
+reduceMotion.addEventListener("change", () => { applyMotion(); draw(); applyFocus(); });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.locked) { state.locked = false; setFocus(null); }
 });
