@@ -8,8 +8,9 @@ The gateway generator adds a Traefik `rateLimit` middleware, keyed on the client
 
 | Routers | Limit per client IP | How the client IP is found |
 |---|---|---|
-| Funnel / `tailscale serve` entrypoints | 50 req/s, burst 200 | rightmost `X-Forwarded-For` entry (`ipStrategy.depth: 1`), written by Tailscale |
-| Local ports (`:8080`, relayed app ports, Attack Lab pilot) | 50 req/s, burst 200 | TCP peer address; Traefik strips client-sent `X-Forwarded-For` on these untrusted entrypoints |
+| Funnel / `tailscale serve` entrypoints | 20 req/s, burst 100 | rightmost `X-Forwarded-For` entry (`ipStrategy.depth: 1`), written by Tailscale |
+| Local ports (`:8080`, relayed app ports, Attack Lab pilot) | 20 req/s, burst 100 | TCP peer address; Traefik strips client-sent `X-Forwarded-For` on these untrusted entrypoints |
+| CrowdSec UI login (both entrypoints) | 1 req/s, burst 60, plus CrowdSec IP bans | as above, one router per entrypoint |
 | Binary upload APIs (S3, image, audio) | 200 req/s, burst 400 | TCP peer address |
 
 Private login entrypoints are left out: the client IP is not visible there, so one bucket would cover every user. Over the limit, the gateway answers `429 Too Many Requests` and the access log records it, so the traffic collector sees it as evidence.
@@ -76,9 +77,22 @@ Data: 7,854 requests from the ai-edge-server gateway access log over 24 h (2026-
 
 All 1,412 responses with status 429 came from those load tests or from the lab throttle test; no real client was limited.
 
-**Decision: keep 50 req/s, burst 200.** That is about 5× the busiest real second, and about 9× the busiest real 10 s. Some sources carry many users: the llm-server relay (`100.99.80.84`) and the Docker bridge (`172.30.42.1`) are each one bucket. So a tighter baseline would throttle groups of people, not single clients. Measure again when there is a week of real traffic; per-IP abuse is handled by the `rate_limit` action, not by lowering the baseline.
+**Earlier decision (replaced on 2026-12-13):** Decision: keep 50 req/s, burst 200. That is about 5× the busiest real second, and about 9× the busiest real 10 s. Some sources carry many users: the llm-server relay (`100.99.80.84`) and the Docker bridge (`172.30.42.1`) are each one bucket. So a tighter baseline would throttle groups of people, not single clients. Measure again when there is a week of real traffic; per-IP abuse is handled by the `rate_limit` action, not by lowering the baseline.
+
+### Second measurement, 6-13 Dec 2026: 20 req/s, burst 100
+
+The access log now holds a week (27,504 requests, 18,537 left after removing curl, Python and the labs). Replayed through one token bucket per router and client IP:
+
+| Average / burst | Normal requests rejected | Test requests rejected | Fewest tokens left in normal use |
+|---|---|---|---|
+| 50 / 200 | 0 | 1,398 | 172 |
+| **20 / 100** | 0 | 2,258 | 70 |
+| 10 / 60 | 0 | 2,990 | 25 |
+| 10 / 40 | 0 | 3,201 | 5 |
+
+The llm-server relay, which carried many users in one bucket, is gone. Offices behind one public IP still share a bucket: raise the burst if they report 429. This limit stops floods, not slow enumeration (the December pentest averaged about 14 req/s).
 
 ## What is still open
 
 - **Auto-execution is still off** (`DEFENSE_AUTO_EXECUTE=false`). Approved `rate_limit` proposals wait for an operator, like blocks.
-- **Measurement:** one day of traffic so far (above). Re-measure with a week of real traffic.
+- **Measurement:** one week, few users (above). Re-measure when more people use the apps.

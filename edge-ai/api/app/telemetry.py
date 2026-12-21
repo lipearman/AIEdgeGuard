@@ -14,6 +14,7 @@ from pathlib import Path
 
 import redis.asyncio as aioredis
 
+from app import tool_findings
 from app.config import settings
 from app.integrations import crowdsec_client, db
 
@@ -92,6 +93,7 @@ async def ingest_once(redis) -> int:
     inputs = [
         ("suricata", Path(settings.sensor_directory) / "suricata-alerts.jsonl"),
         ("wazuh", Path(settings.wazuh_alerts_path)),
+        *tool_findings.inputs(),
     ]
     for source, path in inputs:
         if not path.exists():
@@ -101,11 +103,20 @@ async def ingest_once(redis) -> int:
         checkpoint = await redis.get(key)
         state = json.loads(checkpoint) if checkpoint else {}
         offset = int(state.get("offset", 0)) if state.get("inode") == stat.st_ino else 0
-        rows, _ = await asyncio.to_thread(read_batch, path, offset)
+        try:
+            rows, _ = await asyncio.to_thread(read_batch, path, offset)
+        except OSError as exc:  # one unreadable file must not stop the other sensors
+            log.error("Cannot read %s alerts: %s", source, type(exc).__name__)
+            continue
         for end, line in rows:
             try:
-                incident = normalize(json.loads(line), source)
-            except (ValueError, TypeError):
+                raw = json.loads(line)
+                incident = (
+                    await tool_findings.incident_from(raw, source)
+                    if source in tool_findings.KINDS
+                    else normalize(raw, source)
+                )
+            except (ValueError, TypeError, AttributeError):
                 log.warning("Ignoring malformed %s record at offset %s", source, end)
                 incident = None
             if incident and await db.insert_incident(incident) is not None:
@@ -175,6 +186,7 @@ async def visibility() -> dict:
     interface = (heartbeat.get("network_ids") or {}).get("interface")
     return {
         "layers": layers,
+        "tools": tool_findings.status(datetime.now(UTC)),
         "scope": "Network capture is limited to the sensor's configured interfaces"
         + (f" ({interface})" if interface else "")
         + "; no full LAN packet mirroring is implied.",

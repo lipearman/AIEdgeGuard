@@ -14,3 +14,10 @@ inband_rules:
 outofband_rules:
   - crowdsecurity/experimental-*
   - crowdsecurity/appsec-generic-test
+
+# ERPNext 16.63 ships a script whose name contains ".profile"; CRS 930130 (restricted
+# files) takes it for a shell profile. Skip that one rule for that one file only.
+pre_eval:
+  - filter: IsInBand == true && req.URL.Path matches '^/assets/frappe/dist/page-island/frappe[.]page[.]profile[.]island[.][A-Za-z0-9_-]+[.]js$'
+    apply:
+      - RemoveInBandRuleByID(930130)

@@ -38,11 +38,27 @@ async def _login_token() -> str:
     return _token
 
 
+class _MachineAuth(httpx.Auth):
+    """A CrowdSec reload invalidates every token early: on 401 log in again, once.
+
+    401 means LAPI did nothing with the request, so sending it again is safe.
+    """
+
+    async def async_auth_flow(self, request):
+        global _token
+        token = await _login_token()
+        request.headers["Authorization"] = f"Bearer {token}"
+        response = yield request
+        if response.status_code == 401:
+            if _token == token:  # not yet renewed by another request
+                _token = None
+            request.headers["Authorization"] = f"Bearer {await _login_token()}"
+            yield request
+
+
 async def _authed_client() -> httpx.AsyncClient:
-    token = await _login_token()
-    headers = {"Authorization": f"Bearer {token}"}
     return httpx.AsyncClient(
-        base_url=settings.crowdsec_lapi_url, headers=headers, timeout=15.0
+        base_url=settings.crowdsec_lapi_url, auth=_MachineAuth(), timeout=15.0
     )
 
 

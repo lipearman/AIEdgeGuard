@@ -77,6 +77,18 @@ Do this once on a lab agent before adding any agent to `allowed_agents`.
 
 The **Containment** tab lists active per-IP gateway throttles. Each has a **Remove** button (responder), which records a `remove_rate_limit` decision with the operator's name and reason. A throttle also ends on its own TTL. See [Rate limiting](rate-limiting.md).
 
+## Closing old approval requests
+
+A proposed block or throttle lasts at most one hour, so a request that waited a day is about an attack that is over. `expire_cli` closes such requests as one batch. They become `expired`, not `rejected`, because nobody judged them. It never blocks or releases anything, and incidents and evidence stay.
+
+```
+docker exec <api> python -m app.expire_cli preview            # older than 24 h; changes nothing
+docker exec <api> python -m app.expire_cli apply --before <time> --expect <count> --by <name>
+docker exec <api> python -m app.expire_cli undo <batch> --by <name>
+```
+
+`preview` prints the exact `apply` command. `apply` changes nothing if the count differs from the preview. Two-person requests are never included. Each batch is written to the audit log.
+
 ## Code
 
 | Part | File |

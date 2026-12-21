@@ -207,6 +207,16 @@ async def insert_incident(alert: dict) -> int | None:
         return row[0] if row else None
 
 
+async def known_exploited(cves: list[str]) -> list[str]:
+    """Which of these CVEs are in the active CISA KEV catalog."""
+    async with await _connect() as conn:
+        cur = await conn.execute(
+            "SELECT cve FROM known_vulnerabilities WHERE active AND cve = ANY(%s) ORDER BY cve",
+            (cves,),
+        )
+        return [row[0] for row in await cur.fetchall()]
+
+
 async def set_analysis(alert_id: str, analysis: dict, force: bool = False) -> bool:
     """Store the Analysis Agent result.
 
@@ -239,6 +249,74 @@ async def list_unqueued(limit: int = 100) -> list[dict]:
             (limit,),
         )
         return [{"event_id": row[0]} for row in await cur.fetchall()]
+
+
+async def requeue_skipped(sources: list[str]) -> int:
+    """Give findings skipped by an earlier day's LLM limit another turn."""
+    async with await _connect() as conn:
+        cur = await conn.execute(
+            """
+            UPDATE incidents SET analysis = NULL, analyzed_at = NULL, queued_at = NULL
+             WHERE source = ANY(%s) AND created_at > now() - interval '7 days'
+               AND analysis->'execution_provenance'->>'execution' = 'skipped_daily_limit'
+               AND analyzed_at < date_trunc('day', now(), 'UTC')
+            """,
+            (sources,),
+        )
+        await conn.commit()
+        return cur.rowcount
+
+
+# A queued incident whose stream entry is gone (Redis data lost) is never analyzed:
+# the outbox only publishes rows with queued_at NULL. A daily provider quota can hold
+# a live entry for up to a day, so only rows queued longer than this are looked at.
+LOST_AFTER = "36 hours"
+REANALYZE_WITHIN = "7 days"  # same horizon as requeue_skipped; older ones are not worth a call
+
+
+async def recover_lost_queue(limit: int = 100) -> tuple[int, int]:
+    """Re-publish recent lost rows; mark older ones skipped. Returns (requeued, skipped).
+
+    A re-published row that was not lost only makes a duplicate stream entry,
+    which the worker acks without a call once the first copy is analyzed.
+    """
+    async with await _connect() as conn:
+        cur = await conn.execute(
+            f"""
+            UPDATE incidents SET queued_at = NULL
+             WHERE id IN (SELECT id FROM incidents
+                           WHERE analysis IS NULL
+                             AND queued_at < now() - interval '{LOST_AFTER}'
+                             AND created_at > now() - interval '{REANALYZE_WITHIN}'
+                           ORDER BY id LIMIT %s)
+            """,
+            (limit,),
+        )
+        requeued = cur.rowcount
+        cur = await conn.execute(
+            f"""
+            UPDATE incidents
+               SET analysis = jsonb_build_object(
+                     'attack_type', 'analysis_skipped',
+                     'severity', severity,
+                     'confidence', 0.0,
+                     'reasoning', 'Lost from the analysis queue and older than {REANALYZE_WITHIN}; not analyzed. The alert evidence is kept.',
+                     'needs_human_review', true,
+                     'recommended_action', jsonb_build_object(
+                       'action_type', 'none', 'duration_seconds', 0, 'target', ''),
+                     'execution_provenance', jsonb_build_object(
+                       'execution', 'lost_from_queue',
+                       'queued_at', queued_at,
+                       'recorded_at', now())),
+                   analyzed_at = now()
+             WHERE analysis IS NULL
+               AND queued_at < now() - interval '{LOST_AFTER}'
+               AND created_at <= now() - interval '{REANALYZE_WITHIN}'
+            """
+        )
+        skipped = cur.rowcount
+        await conn.commit()
+        return requeued, skipped
 
 
 async def mark_queued(alert_id: str) -> None:

@@ -28,6 +28,11 @@ const layers = {
   waf: "HTTP-WAF",
   suricata: "NETWORK-IDS",
   wazuh: "HOST-EDR",
+  falco: "FALCO",
+  yara: "YARA",
+  trivy: "TRIVY",
+  nuclei: "NUCLEI",
+  semgrep: "SEMGREP",
   manual: "MANUAL",
 };
 const tabs = {
@@ -49,7 +54,7 @@ const tabs = {
   ],
   triage: [
     "AI alert triage copilot",
-    "Wazuh SIEM evidence · Local Ollama streaming analysis",
+    "Wazuh SIEM evidence · streaming AI analysis",
   ],
   requests: ["HTTP request explorer", "Retained gateway access-log history"],
   incidents: ["Incident center", "HTTP-WAF · Network-IDS · Host-EDR evidence"],
@@ -218,6 +223,28 @@ async function loadSummary() {
       n.title = data?.detail || "Sensor status unavailable";
       return n;
     }),
+    ...Object.entries(
+      (results[1].status === "fulfilled" && results[1].value.tools) || {},
+    ).map(([tool, data]) => {
+      const n = node("span");
+      n.append(
+        dot(data.state === "online"),
+        node("span", "", layers[tool] || tool.toUpperCase()),
+        node(
+          "small",
+          "",
+          data.state === "online"
+            ? "ONLINE"
+            : data.state === "stale"
+              ? "STALE"
+              : "NOT CONNECTED",
+        ),
+      );
+      n.title = [data.detail, data.last_run && "Last run " + data.last_run]
+        .filter(Boolean)
+        .join(" · ");
+      return n;
+    }),
   );
   agentStatus = results[2].status === "fulfilled" ? results[2].value : {};
   $("responseMode").textContent =
@@ -291,6 +318,7 @@ function configureFilters() {
             "executed",
             "failed",
             "rejected",
+            "expired",
             "execution_unknown",
           ].map((s) => [s, s]),
         ];

@@ -1,0 +1,325 @@
+"use strict";
+
+const SOURCES = {
+  wazuh: ["Wazuh", "Host EDR", "#2563eb", "WZ"],
+  suricata: ["Suricata", "Network IDS", "#ea580c", "SU"],
+  crowdsec: ["CrowdSec", "WAF และ IP reputation", "#7c3aed", "CS"],
+  falco: ["Falco", "Container runtime", "#0d9488", "FA"],
+  trivy: ["Trivy", "สแกนช่องโหว่ image", "#0891b2", "TR"],
+  yara: ["YARA", "สแกนมัลแวร์", "#be123c", "YA"],
+  nuclei: ["Nuclei", "สแกนเว็บ", "#4f46e5", "NU"],
+  semgrep: ["Semgrep", "สแกนโค้ด", "#15803d", "SG"],
+};
+const OUTCOMES = {
+  contained: ["บล็อกหรือหน่วงแล้ว", "ระบบดำเนินการจริง", "#16a34a"],
+  needs_you: ["รอคุณอนุมัติ", "", "#dc2626"],
+  declined: ["คนปฏิเสธ", "ตัดสินโดยคน", "#7c3aed"],
+  action_failed: ["ดำเนินการไม่สำเร็จ", "อนุมัติแล้วแต่ทำไม่ได้ หรือไม่รู้ผล", "#ea580c"],
+  expired: ["หมดอายุ", "ปิดเพราะเลยเวลาที่คำสั่งมีผล", "#64748b"],
+  policy_stopped: ["Policy ไม่อนุญาต", "AI เสนอ แต่กฎไม่ยอมให้ทำ", "#d97706"],
+  no_action: ["AI ดูแล้ว ไม่ต้องทำอะไร", "ประเมินแล้วไม่เสนอการตอบโต้", "#0ea5e9"],
+  proposed_only: ["AI เสนอ แต่ไม่มีคำขอ", "ไม่มีคำขออนุมัติถูกบันทึก", "#a16207"],
+  ai_skipped: ["AI วิเคราะห์ไม่จบ", "ติดโควตา หมดเวลา คำตอบผิดรูปแบบ หรือหลุดจากคิว", "#f59e0b"],
+  queued: ["รอ AI วิเคราะห์", "", "#2563eb"],
+  not_picked: ["ไม่ได้เข้าคิว", "ยังไม่ได้ส่งให้ AI", "#94a3b8"],
+};
+const WINDOW_TEXT = { "24h": "24 ชั่วโมงล่าสุด", "7d": "7 วันล่าสุด", all: "ทั้งหมดที่เก็บไว้" };
+const TOP_SOURCES = 6;
+const api = new URL("api/v1/", location.href);
+const svgNS = "http://www.w3.org/2000/svg";
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+const stage = document.getElementById("af-stage");
+const links = document.getElementById("af-links");
+const sourceList = document.getElementById("af-sources");
+const outcomeList = document.getElementById("af-outcomes");
+const totalEl = document.getElementById("af-total");
+const statusEl = document.getElementById("af-status");
+const alsoEl = document.getElementById("af-also");
+const params = new URLSearchParams(location.search);
+const state = {
+  window: ["24h", "7d", "all"].includes(params.get("window")) ? params.get("window") : "24h",
+  data: null,
+  focus: null,
+  locked: false,
+};
+
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+function age(iso) {
+  if (!iso) return "";
+  const minutes = Math.max(0, (Date.now() - new Date(iso).getTime()) / 60000);
+  if (minutes < 60) return `${Math.round(minutes)} นาที`;
+  if (minutes < 1440) return `${Math.round(minutes / 60)} ชั่วโมง`;
+  return `${Math.round(minutes / 1440)} วัน`;
+}
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function groupedSources(data) {
+  const top = data.sources.slice(0, TOP_SOURCES);
+  const rest = data.sources.slice(TOP_SOURCES);
+  if (!rest.length) return top;
+  const merged = { source: "__more", total: 0, outcomes: {}, members: rest.map((s) => s.source) };
+  for (const s of rest) {
+    merged.total += s.total;
+    for (const [k, v] of Object.entries(s.outcomes)) merged.outcomes[k] = (merged.outcomes[k] || 0) + v;
+  }
+  return [...top, merged];
+}
+
+function sourceMeta(key, item) {
+  if (key === "__more") return [`+${item.members.length} แหล่งอื่น`, item.members.join(", "), "#94a3b8", "…"];
+  return SOURCES[key] || [key, "แหล่งอื่น", "#94a3b8", key.slice(0, 2).toUpperCase()];
+}
+
+function outcomeSub(key, outcome, data) {
+  if (key === "needs_you") {
+    const also = data.also;
+    return `${fmt(also.open_requests)} คำขอเปิดอยู่ทั้งระบบ` + (also.oldest_request ? ` · เก่าสุด ${age(also.oldest_request)}` : "");
+  }
+  if (key === "queued") return outcome.count ? `เข้าคิวแล้ว · เก่าสุด ${age(outcome.oldest)}` : "เข้าคิวแล้ว";
+  return OUTCOMES[key][1];
+}
+
+function render() {
+  const data = state.data;
+  sourceList.replaceChildren();
+  outcomeList.replaceChildren();
+  const sources = groupedSources(data);
+  state.sources = sources;
+  if (!sources.length) {
+    const empty = el("li", "", "ไม่มีเหตุการณ์ในช่วงนี้");
+    empty.style.color = "var(--muted)";
+    sourceList.append(empty);
+  }
+  for (const item of sources) {
+    const [name, kind, color, initials] = sourceMeta(item.source, item);
+    const li = el("li");
+    const button = el("button", "af-item");
+    button.type = "button";
+    button.dataset.source = item.source;
+    const badge = el("span", "badge", initials);
+    badge.style.background = color;
+    const text = el("span");
+    const strong = el("strong", "", name);
+    const small = el("small", "source-count", `${fmt(item.total)} เหตุการณ์`);
+    small.dataset.base = small.textContent;
+    small.title = kind;
+    text.append(strong, small);
+    button.append(badge, text, el("span", "anchor"));
+    button.setAttribute("aria-label", `${name} (${kind}) ${fmt(item.total)} เหตุการณ์`);
+    bind(button, { type: "source", key: item.source });
+    li.append(button);
+    sourceList.append(li);
+  }
+  for (const outcome of data.outcomes) {
+    const [label, , color] = OUTCOMES[outcome.key];
+    const li = el("li");
+    const button = el("button", "af-item" + (outcome.count ? "" : " is-zero"));
+    button.type = "button";
+    button.dataset.outcome = outcome.key;
+    const bar = el("span", "bar");
+    bar.style.background = color;
+    const num = el("span", "num", fmt(outcome.count));
+    num.dataset.base = num.textContent;
+    num.style.color = outcome.count ? color : "";
+    const text = el("span");
+    const sub = el("small", "", outcomeSub(outcome.key, outcome, data));
+    sub.title = sub.textContent;
+    text.append(el("span", "label", label), sub);
+    button.append(el("span", "anchor"), bar, num, text);
+    bind(button, { type: "outcome", key: outcome.key });
+    li.append(button);
+    outcomeList.append(li);
+  }
+  totalEl.textContent = fmt(data.total);
+  const also = data.also;
+  alsoEl.textContent = `ช่วงเดียวกัน: คนตรวจทาน ${fmt(also.reviews)} · แคมเปญที่เคลื่อนไหว ${fmt(also.campaigns)} · เคสหลักฐานใหม่ ${fmt(also.cases)}`;
+  draw();
+  applyFocus();
+}
+
+function point(node, side) {
+  const box = node.getBoundingClientRect();
+  const base = stage.getBoundingClientRect();
+  return { x: (side === "right" ? box.right : box.left) - base.left, y: box.top + box.height / 2 - base.top };
+}
+
+function path(d, width, color, attrs) {
+  const p = document.createElementNS(svgNS, "path");
+  p.setAttribute("d", d);
+  p.setAttribute("stroke", color);
+  p.setAttribute("stroke-width", width);
+  p.dataset.width = width;
+  for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, v);
+  links.append(p);
+  return p;
+}
+
+function dots(p, id, n, total, color, attrs) {
+  if (reduceMotion.matches || !n) return;
+  const count = Math.min(4, 1 + Math.floor(Math.log10(n + 1)));
+  const duration = 3.2 + (1 - Math.min(1, n / Math.max(total, 1))) * 2.5;
+  for (let i = 0; i < count; i += 1) {
+    const c = document.createElementNS(svgNS, "circle");
+    c.setAttribute("r", "2.6");
+    c.setAttribute("fill", color);
+    c.setAttribute("class", "dot");
+    for (const [k, v] of Object.entries(attrs)) c.setAttribute(k, v);
+    const move = document.createElementNS(svgNS, "animateMotion");
+    move.setAttribute("dur", `${duration.toFixed(2)}s`);
+    move.setAttribute("begin", `${((duration / count) * i).toFixed(2)}s`);
+    move.setAttribute("repeatCount", "indefinite");
+    const mpath = document.createElementNS(svgNS, "mpath");
+    mpath.setAttribute("href", `#${id}`);
+    move.append(mpath);
+    c.append(move);
+    links.append(c);
+  }
+}
+
+function draw() {
+  links.replaceChildren();
+  const data = state.data;
+  if (!data || getComputedStyle(links).display === "none") return;
+  const base = stage.getBoundingClientRect();
+  links.setAttribute("viewBox", `0 0 ${base.width} ${base.height}`);
+  const core = document.querySelector(".af-core").getBoundingClientRect();
+  const cx = core.left + core.width / 2 - base.left;
+  const cy = core.top + core.height / 2 - base.top;
+  const r = core.width / 2 + 14;
+  const total = Math.max(data.total, 1);
+  const width = (n) => (n ? 1.4 + 15 * Math.sqrt(n / total) : 1);
+  state.width = width;
+  const spread = (i, count) => (count < 2 ? 0 : ((i / (count - 1)) - 0.5) * r * 1.1);
+
+  state.sources.forEach((item, i) => {
+    const anchor = sourceList.querySelector(`[data-source="${CSS.escape(item.source)}"] .anchor`);
+    const a = point(anchor, "right");
+    const bx = cx - r;
+    const by = cy + spread(i, state.sources.length);
+    const mid = (a.x + bx) / 2;
+    const id = `src-${i}`;
+    const p = path(`M${a.x},${a.y} C${mid},${a.y} ${mid},${by} ${bx},${by}`, width(item.total), "#c9ced6", {
+      id, "data-source": item.source, opacity: "0.85",
+    });
+    dots(p, id, item.total, total, sourceMeta(item.source, item)[2], { "data-source": item.source });
+  });
+
+  data.outcomes.forEach((outcome, j) => {
+    const anchor = outcomeList.querySelector(`[data-outcome="${outcome.key}"] .anchor`);
+    const b = point(anchor, "left");
+    const ax = cx + r;
+    const ay = cy + spread(j, data.outcomes.length);
+    const mid = (ax + b.x) / 2;
+    const color = outcome.count ? OUTCOMES[outcome.key][2] : "#dfe3e8";
+    const id = `out-${j}`;
+    const p = path(`M${ax},${ay} C${mid},${ay} ${mid},${b.y} ${b.x},${b.y}`, width(outcome.count), color, {
+      id, "data-outcome": outcome.key, opacity: outcome.count ? "0.55" : "0.9",
+    });
+    dots(p, id, outcome.count, total, color, { "data-outcome": outcome.key });
+  });
+}
+
+function bind(button, focus) {
+  const enter = () => { if (!state.locked) setFocus(focus); };
+  const leave = () => { if (!state.locked) setFocus(null); };
+  button.addEventListener("mouseenter", enter);
+  button.addEventListener("mouseleave", leave);
+  button.addEventListener("focus", enter);
+  button.addEventListener("blur", leave);
+  button.addEventListener("click", () => {
+    const same = state.focus && state.focus.type === focus.type && state.focus.key === focus.key;
+    state.locked = !(same && state.locked);
+    setFocus(state.locked ? focus : null);
+  });
+}
+
+function setFocus(focus) {
+  state.focus = focus;
+  applyFocus();
+}
+
+function applyFocus() {
+  const data = state.data;
+  if (!data) return;
+  const focus = state.focus;
+  stage.classList.toggle("is-focus", Boolean(focus));
+  const byKey = Object.fromEntries(state.sources.map((s) => [s.source, s]));
+  const related = { source: new Set(), outcome: new Set() };
+  if (focus?.type === "source") {
+    related.source.add(focus.key);
+    for (const [k, v] of Object.entries(byKey[focus.key]?.outcomes || {})) if (v) related.outcome.add(k);
+  } else if (focus?.type === "outcome") {
+    related.outcome.add(focus.key);
+    for (const s of state.sources) if (s.outcomes[focus.key]) related.source.add(s.source);
+  }
+  for (const node of links.children) {
+    const s = node.getAttribute("data-source");
+    const o = node.getAttribute("data-outcome");
+    const keep = !focus || (s ? related.source.has(s) : related.outcome.has(o));
+    if (keep) node.removeAttribute("data-dim");
+    else node.setAttribute("data-dim", "");
+    if (node.tagName !== "path" || !state.width) continue;
+    let n = null;
+    if (focus?.type === "source" && o) n = byKey[focus.key]?.outcomes[o] || 0;
+    if (focus?.type === "outcome" && s) n = byKey[s]?.outcomes[focus.key] || 0;
+    node.setAttribute("stroke-width", n === null ? node.dataset.width : state.width(n));
+  }
+  for (const button of sourceList.querySelectorAll("[data-source]")) {
+    const key = button.dataset.source;
+    button.classList.toggle("is-related", related.source.has(key));
+    button.classList.toggle("is-active", focus?.type === "source" && focus.key === key);
+    const small = button.querySelector(".source-count");
+    small.textContent = focus?.type === "outcome"
+      ? `${fmt(byKey[key].outcomes[focus.key] || 0)} จาก ${fmt(byKey[key].total)} ไปที่ผลนี้`
+      : small.dataset.base;
+  }
+  for (const button of outcomeList.querySelectorAll("[data-outcome]")) {
+    const key = button.dataset.outcome;
+    button.classList.toggle("is-related", related.outcome.has(key));
+    button.classList.toggle("is-active", focus?.type === "outcome" && focus.key === key);
+    const num = button.querySelector(".num");
+    num.textContent = focus?.type === "source" ? fmt(byKey[focus.key]?.outcomes[key] || 0) : num.dataset.base;
+  }
+  totalEl.textContent = focus?.type === "source" ? fmt(byKey[focus.key]?.total) : fmt(data.total);
+}
+
+async function load() {
+  statusEl.classList.remove("err");
+  try {
+    const response = await fetch(new URL(`alert-flow?window=${state.window}`, api), { signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    state.data = await response.json();
+    render();
+    statusEl.textContent = `${WINDOW_TEXT[state.window]} · อัปเดต ${new Date().toLocaleTimeString("th-TH")}`;
+  } catch (error) {
+    statusEl.classList.add("err");
+    statusEl.textContent = `โหลดข้อมูลไม่ได้ (${error.message})`;
+  }
+}
+
+for (const button of document.querySelectorAll("[data-window]")) {
+  button.setAttribute("aria-pressed", String(button.dataset.window === state.window));
+  button.addEventListener("click", () => {
+    state.window = button.dataset.window;
+    state.focus = null;
+    state.locked = false;
+    for (const b of document.querySelectorAll("[data-window]")) b.setAttribute("aria-pressed", String(b === button));
+    const url = new URL(location.href);
+    url.searchParams.set("window", state.window);
+    history.replaceState(null, "", url);
+    load();
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.locked) { state.locked = false; setFocus(null); }
+});
+let resizeTimer;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { draw(); applyFocus(); }, 120); });
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+load();

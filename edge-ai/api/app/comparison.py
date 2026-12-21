@@ -501,7 +501,7 @@ async def analyze_review(payload, report):
         },
         "waf_assessment": "confirmed_block" if blocked else "no_linked_block_evidence",
     }
-    model = settings.ollama_model
+    model = settings.active_model
     async with await db._connect() as conn:
         cursor = await conn.execute(
             "SELECT pg_try_advisory_xact_lock(hashtext(%s)::bigint)",

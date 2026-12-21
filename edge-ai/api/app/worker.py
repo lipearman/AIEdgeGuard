@@ -17,6 +17,8 @@ from app.agents import learning
 from app.agents.analysis import analyze_event, provenance, provided_citations
 from app.config import settings
 from app.integrations import db
+from app.tool_findings import KINDS
+from app.integrations.openai_client import LLMBudgetExceeded, LLMConfigError, LLMCoolingDown
 
 STREAM = "edge:events"
 GROUP = "workers"
@@ -54,6 +56,10 @@ async def _drain_pending(r, min_idle_time: int = 60_000) -> int:
         for msg_id, fields in messages:
             try:
                 await _process(r, msg_id, fields)
+            except LLMCoolingDown as exc:
+                # Still pending; the rest would fail the same way. Try again next round.
+                sys.stderr.write(f"[worker] drain paused: {exc}\n")
+                return claimed
             except Exception as exc:  # noqa: BLE001
                 sys.stderr.write(f"[worker] drain {msg_id} failed: {exc}\n")
             claimed += 1
@@ -120,7 +126,10 @@ def _compact_evidence(incident: dict) -> dict:
     if isinstance(nested, dict):
         raw = nested
     evidence = {
-        "alert_message": incident.get("reason") or raw.get("message"),
+        # Tool findings carry a title without the asset name, so it stays local.
+        "alert_message": raw.get("title")
+        if incident.get("source") in KINDS
+        else incident.get("reason") or raw.get("message"),
         "scenario": raw.get("scenario"),
         "kind": incident.get("kind"),
         "source_ip": incident.get("source_ip"),
@@ -259,8 +268,12 @@ async def _process(r, msg_id, fields) -> None:
         except Exception as exc:  # noqa: BLE001 — context is best-effort
             sys.stderr.write(f"[worker] similar context failed: {exc}\n")
     force = False
+    skipped = False
     try:
-        result = await asyncio.wait_for(analyze_event(event), timeout=120.0)
+        result = await asyncio.wait_for(
+            analyze_event(event, operator=False, tool_finding=incident.get("source") in KINDS),
+            timeout=120.0,
+        )
         analysis = result.model_dump()
         summary = f"{result.attack_type} ({result.severity}, conf {result.confidence})"
         sys.stderr.write(f"[worker] {alert_id}: llm done -> {summary}\n")
@@ -279,6 +292,28 @@ async def _process(r, msg_id, fields) -> None:
         }
         summary = "TIMEOUT"
         sys.stderr.write(f"[worker] {alert_id}: llm TIMEOUT\n")
+    except LLMConfigError:
+        raise  # nothing was sent; the event waits until the settings are fixed
+    except (LLMBudgetExceeded, TypeError, ValueError) as exc:
+        if not settings.external_llm:
+            raise
+        # Never retry here: each retry of an unusable answer is a paid call.
+        skipped = isinstance(exc, LLMBudgetExceeded)
+        analysis = {
+            "attack_type": "analysis_skipped" if skipped else "analysis_failed",
+            "severity": incident.get("severity") or "medium",
+            "confidence": 0.0,
+            "reasoning": "Daily external LLM limit reached; not analyzed. Requeue manually if needed"
+            if skipped
+            else "The external LLM returned an unusable answer; review manually",
+            "needs_human_review": True,
+            "recommended_action": {
+                "action_type": "none",
+                "duration_seconds": 0,
+                "target": "",
+            },
+        }
+        summary = "SKIPPED (daily limit)" if skipped else "INVALID ANSWER"
 
     if not analysis.get("attack_type"):
         # LLM returned a degenerate (empty) analysis — deterministic fallback
@@ -288,7 +323,7 @@ async def _process(r, msg_id, fields) -> None:
         force = True
         summary = f"[fallback] {summary}"
 
-    execution = "timeout" if analysis.get("attack_type") == "analysis_timeout" else "deterministic_fallback" if force else "model"
+    execution = "timeout" if analysis.get("attack_type") == "analysis_timeout" else "skipped_daily_limit" if skipped else "invalid_answer" if analysis.get("attack_type") == "analysis_failed" else "deterministic_fallback" if force else "model"
     analysis.setdefault("execution_provenance", provenance(event, execution=execution))
     if execution != "model":
         analysis["execution_provenance"] = provenance(event, execution=execution)

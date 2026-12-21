@@ -1,0 +1,31 @@
+# Local additions to Falco's default rules.
+
+- list: edgeguard_web_parents
+  items: [uvicorn, gunicorn, python, python3, node, php-fpm, httpd, apache2, nginx, caddy, java]
+
+- rule: EdgeGuard download tool started by a web app
+  desc: A web application started a download or network tool, common right after a break-in.
+  condition: >
+    evt.type in (execve, execveat) and container.id != host
+    and proc.name in (curl, wget, nc, ncat, netcat, socat, telnet)
+    and proc.pname in (edgeguard_web_parents)
+  output: Download tool started by a web app (command=%proc.cmdline parent=%proc.pname container=%container.name image=%container.image.repository)
+  priority: WARNING
+  tags: [container, edgeguard, mitre_command_and_control, T1105]
+
+# Known health checks. Keep each exception as narrow as possible.
+
+# pg_isready looks up its own user name, which opens /etc/shadow.
+# Wazuh reads both files for its own configuration checks.
+- rule: Read sensitive file untrusted
+  condition: >
+    and not (proc.name = pg_isready and container.name startswith "db-" and fd.name = /etc/shadow)
+    and not (proc.exepath = /var/ossec/bin/wazuh-modulesd and fd.name in (/etc/shadow, /etc/sudoers))
+  override:
+    condition: append
+
+# floci's health check talks to its own port inside the container.
+- rule: Redirect STDOUT/STDIN to Network Connection in Container
+  condition: and not (proc.name = healthcheck.sh and container.image.repository = floci-demo and fd.rip = "127.0.0.1")
+  override:
+    condition: append

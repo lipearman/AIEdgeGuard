@@ -1,0 +1,12 @@
+# Loaded after Falco's own falco.yaml. Watch only: Falco never blocks anything.
+priority: notice
+json_output: true
+json_include_output_property: false
+syslog_output:
+  enabled: false
+file_output:
+  enabled: true
+  keep_alive: false
+  filename: /spool/events.jsonl
+webserver:
+  enabled: false

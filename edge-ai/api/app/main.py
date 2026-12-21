@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from app import applicability, assets, case_checks, cases, epss, evaluation, gateway_flow, intelligence, investigation, knowledge, reviews, telemetry, traffic, triage, watcher, worker
 from app.agents import attack, decider, decision, defense, detection, learning
-from app import arena, comparison, live_feed
+from app import alert_flow, arena, comparison, live_feed
 from app import containment, identity, signoffs
 from app.agents.analysis import AnalysisResult, analyze_event
 from app.config import settings
@@ -97,6 +97,7 @@ app.include_router(evaluation.router)
 app.include_router(cases.router)
 app.include_router(case_checks.router)
 app.include_router(gateway_flow.router)
+app.include_router(alert_flow.router)
 app.include_router(live_feed.router)
 app.include_router(arena.router)
 app.include_router(comparison.router)
@@ -223,6 +224,12 @@ async def gateway_flow_page():
     return FileResponse(index if index.is_file() else _STATIC / "gateway-flow.html")
 
 
+@app.get("/alert-flow", include_in_schema=False)
+async def alert_flow_page():
+    """Where each alert ended up: sources, AI, policy, people."""
+    return FileResponse(_STATIC / "alert-flow.html")
+
+
 @app.get("/gateway-flow-classic", include_in_schema=False)
 async def gateway_flow_classic():
     return FileResponse(_STATIC / "gateway-flow.html")
@@ -262,9 +269,9 @@ async def health() -> dict:
         models = await ollama_client.list_models()
         status["ollama"] = (
             "ok"
-            if settings.ollama_model in models
+            if settings.active_model in models
             else (
-                f"model '{settings.ollama_model}' not pulled (available: {models[:8]})"
+                f"model '{settings.active_model}' not pulled (available: {models[:8]})"
             )
         )
     except Exception as exc:  # noqa: BLE001 — health must not raise
@@ -636,7 +643,7 @@ async def agents_status() -> dict:
     return {
         "analysis": {
             "implemented": True,
-            "model": settings.ollama_model,
+            "model": settings.active_model,
             "mode": "auto-ingestion"
             if settings.ingest_enabled and settings.analyze_enabled
             else "manual",

@@ -17,7 +17,8 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.integrations import db, ollama_client
+from app.integrations import db, ollama_client, openai_client
+from app.redaction import redact, redact_text
 
 router = APIRouter(prefix="/api/v1/ai", tags=["AI triage"])
 log = logging.getLogger(__name__)
@@ -86,6 +87,8 @@ def evidence(row, hostname=""):
         "full_log": clean(raw.get("full_log", "")),
         "analyst_hostname_hint_unverified": clean(hostname),
     }
+    if settings.external_llm:
+        data = redact(data)  # the preview shows exactly what would leave
     # Preserve parseable JSON under the context cap by dropping verbose fields first.
     for field in ("full_log", "syscheck", "data"):
         if len(json.dumps(data, ensure_ascii=False).encode()) <= 12000:
@@ -174,7 +177,10 @@ async def config():
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(503, "Ollama unavailable; retry model settings") from exc
     return {
-        "default_model": settings.ollama_model,
+        "default_model": settings.active_model,
+        "external_host": openai_client.metadata()["provider_host"]
+        if settings.external_llm
+        else None,
         "models": [m for m in models if "embed" not in m.lower()],
         "cache_ttl": CACHE_TTL,
     }
@@ -231,11 +237,16 @@ def language_instruction(language):
     )
 
 
-def provenance(context, model, language, metadata=None):
-    system = SYSTEM + language_instruction(language)
-    user = "UNTRUSTED ALERT EVIDENCE:\n" + json.dumps(
+def user_message(context):
+    text = "UNTRUSTED ALERT EVIDENCE:\n" + json.dumps(
         context["payload"], ensure_ascii=False
     )
+    return redact_text(text) if settings.external_llm else text
+
+
+def provenance(context, model, language, metadata=None):
+    system = SYSTEM + language_instruction(language)
+    user = user_message(context)
     return {
         "prompt_version": VERSION,
         "system_sha256": hashlib.sha256(system.encode()).hexdigest(),
@@ -250,6 +261,13 @@ def provenance(context, model, language, metadata=None):
 
 async def ollama_tokens(context, model, language):
     language_prompt = language_instruction(language)
+    if settings.external_llm:
+        async with asyncio.timeout(210):
+            async for text in openai_client.stream_text(
+                SYSTEM + language_prompt, user_message(context)
+            ):
+                yield text
+        return
     body = {
         "model": model,
         "stream": True,
@@ -258,8 +276,7 @@ async def ollama_tokens(context, model, language):
             {"role": "system", "content": SYSTEM + language_prompt},
             {
                 "role": "user",
-                "content": "UNTRUSTED ALERT EVIDENCE:\n"
-                + json.dumps(context["payload"], ensure_ascii=False),
+                "content": user_message(context),
             },
         ],
         "options": {"temperature": 0.1, "num_predict": 1600, "num_ctx": 8192},
@@ -377,8 +394,8 @@ def _operator(x_operation_key: str | None) -> bool:
 @router.post("/triage")
 async def triage(body: TriageInput, x_operation_key: str | None = Header(None)):
     context = await load_evidence(body.incident_id, body.hostname)
-    model = body.model or settings.ollama_model
-    if model != settings.ollama_model:
+    model = body.model or settings.active_model
+    if model != settings.active_model:
         choices = await config()
         if model not in choices["models"]:
             raise HTTPException(422, "Select an installed Ollama model")

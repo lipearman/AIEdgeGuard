@@ -101,6 +101,7 @@
           >MISSION CONTROL <svg><use href="#i-arrow" /></svg
         ></a>
         <a href="gateway-flow">GATEWAY FLOW</a>
+        <a href="alert-flow">ALERT FLOW</a>
         <a href="defense-arena">DEFENSE ARENA</a>
       </nav>
       <div class="header-tools">
@@ -294,7 +295,7 @@
         >
           <div class="triage-toolbar">
             <p>
-              Wazuh SIEM → Local Ollama
+              Wazuh SIEM → AI model
               <span class="triage-tag">SSE · Redis cache</span>
             </p>
             <div class="triage-tools">
@@ -313,7 +314,7 @@
                 aria-expanded="false"
                 aria-controls="triageSettings"
               >
-                Ollama settings
+                AI settings
               </button>
             </div>
           </div>
@@ -365,7 +366,7 @@
                 <div>
                   <h3 id="triageReportTitle">SOC analyst triage report</h3>
                   <p id="triageSelection">เลือก Wazuh alert จากคิวด้านซ้าย</p>
-                  <p id="triageModelInfo">Not generated · local Ollama</p>
+                  <p id="triageModelInfo">Not generated</p>
                 </div>
               </div>
               <div class="triage-report-actions">
@@ -595,6 +596,11 @@ Not generated</pre
                 <option value="crowdsec">HTTP-WAF</option>
                 <option value="suricata">Network-IDS</option>
                 <option value="wazuh">Host-EDR</option>
+                <option value="falco">Falco · Runtime</option>
+                <option value="yara">YARA · Files</option>
+                <option value="trivy">Trivy · Vulnerabilities</option>
+                <option value="nuclei">Nuclei · Web scan</option>
+                <option value="semgrep">Semgrep · Code</option>
                 <option value="manual">Manual</option>
               </select></label
             ><label id="severityFilterLabel"
