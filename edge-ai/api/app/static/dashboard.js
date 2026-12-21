@@ -318,6 +318,7 @@ function configureFilters() {
             "executed",
             "failed",
             "rejected",
+            "expired",
             "execution_unknown",
           ].map((s) => [s, s]),
         ];
