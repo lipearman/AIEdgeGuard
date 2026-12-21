@@ -4,6 +4,7 @@ Every user message is redacted here again, whatever the caller did. Calls are
 counted per UTC day in Redis; when the counter cannot be read, nothing is sent.
 """
 
+import asyncio
 import json
 import re
 import time
@@ -20,6 +21,8 @@ MAX_OUTPUT_TOKENS = 4000
 COOLDOWN_SECONDS = 60
 MAX_PROVIDER_PAUSE_SECONDS = 86400  # never trust a Retry-After longer than a day
 _cooldown_until = 0.0
+_next_slot = 0.0  # monotonic time the next call may start
+_pace_lock = asyncio.Lock()
 _catalog: tuple[float, list[str]] = (0.0, [])
 
 
@@ -113,6 +116,21 @@ async def _failed(exc: httpx.HTTPError) -> None:
             pass  # the call stays counted, which is the safe direction
 
 
+async def _pace() -> None:
+    """Start calls at least llm_min_interval_seconds apart, so a serial worker
+    stays under a provider's per-minute limit instead of hitting 429s."""
+    global _next_slot
+    gap = settings.llm_min_interval_seconds
+    if gap <= 0:
+        return
+    async with _pace_lock:
+        now = time.monotonic()
+        wait = _next_slot - now
+        _next_slot = max(now, _next_slot) + gap
+    if wait > 0:
+        await asyncio.sleep(wait)
+
+
 def _check_cooldown() -> None:
     if time.monotonic() < _cooldown_until:
         wait = int(_cooldown_until - time.monotonic())
@@ -163,6 +181,8 @@ async def chat_json(
 ) -> dict:
     base = _base()
     _check_cooldown()
+    await _pace()
+    _check_cooldown()  # a failure while waiting for our slot pauses this call too
     await _spend(operator, tool_finding)
     body = _body(system, user, response_format={"type": "json_object"})
     try:
@@ -187,6 +207,8 @@ async def chat_json(
 async def stream_text(system: str, user: str):
     """Yield report text. Operator requests only."""
     base = _base()
+    _check_cooldown()
+    await _pace()
     _check_cooldown()
     await _spend(operator=True)
     finished = False

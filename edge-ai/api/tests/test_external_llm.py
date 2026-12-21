@@ -35,6 +35,7 @@ def external(**extra):
         "llm_api_key": SecretStr(KEY),
         "llm_model": "fixture/model",
         "llm_redact_networks": "2403:6200:8850:1857::/64",
+        "llm_min_interval_seconds": 0,  # pacing has its own tests
         **extra,
     }
     return patch.multiple(settings, **values)
