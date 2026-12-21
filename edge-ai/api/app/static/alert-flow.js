@@ -27,12 +27,11 @@ const WINDOW_TEXT = { "24h": "24 ชั่วโมงล่าสุด", "7d":
 const TOP_SOURCES = 6;
 const api = new URL("api/v1/", location.href);
 const svgNS = "http://www.w3.org/2000/svg";
-const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const motionButton = document.getElementById("af-motion");
-// Follows the system setting until the person chooses on this page.
+// On by default, even where the system asks for reduced motion; the button
+// on the page turns it off and the choice is remembered in this browser.
 function motionOn() {
-  const saved = localStorage.getItem("af-motion");
-  return saved ? saved === "on" : !reduceMotion.matches;
+  return localStorage.getItem("af-motion") !== "off";
 }
 function applyMotion() {
   const on = motionOn();
@@ -40,7 +39,7 @@ function applyMotion() {
   motionButton.setAttribute("aria-pressed", String(on));
   motionButton.textContent = `ภาพเคลื่อนไหว: ${on ? "เปิด" : "ปิด"}`;
   motionButton.setAttribute("aria-label", motionButton.textContent);
-  motionButton.title = localStorage.getItem("af-motion") ? "เลือกเองในหน้านี้" : "ตามการตั้งค่าของเครื่อง";
+  motionButton.title = "ค่าเริ่มต้นคือเปิด กดเพื่อสลับ";
 }
 
 const stage = document.getElementById("af-stage");
@@ -383,7 +382,6 @@ motionButton.addEventListener("click", () => {
   draw();
   applyFocus();
 });
-reduceMotion.addEventListener("change", () => { applyMotion(); draw(); applyFocus(); });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.locked) { state.locked = false; setFocus(null); }
 });
