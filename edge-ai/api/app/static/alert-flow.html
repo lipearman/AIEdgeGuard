@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#f6f7f9" />
     <title>Alert Flow — AIEdgeGuard</title>
     <link rel="stylesheet" href="static/fonts/mission-fonts.css" />
-    <link rel="stylesheet" href="static/alert-flow.css?v=1" />
-    <script src="static/alert-flow.js?v=1" defer></script>
+    <link rel="stylesheet" href="static/alert-flow.css?v=4" />
+    <script src="static/alert-flow.js?v=4" defer></script>
   </head>
   <body>
     <header class="af-header">
@@ -28,10 +28,13 @@
           <h1>เหตุการณ์ไหลผ่านระบบอย่างไร</h1>
           <p id="af-lede">เส้นยิ่งหนา ยิ่งมีเหตุการณ์มาก แต่ละเหตุการณ์นับครั้งเดียว ที่ผลลัพธ์ไกลสุดที่ไปถึง ชี้ที่แหล่งที่มาหรือผลลัพธ์เพื่อดูเส้นทาง</p>
         </div>
+        <div class="af-controls">
+        <button type="button" class="af-motion" id="af-motion" aria-pressed="true">ภาพเคลื่อนไหว: เปิด</button>
         <div class="af-segment" role="group" aria-label="ช่วงเวลา">
           <button type="button" data-window="24h" aria-pressed="true">24 ชม.</button>
           <button type="button" data-window="7d" aria-pressed="false">7 วัน</button>
           <button type="button" data-window="all" aria-pressed="false">ทั้งหมด</button>
+        </div>
         </div>
       </div>
 
@@ -41,7 +44,14 @@
         <div class="af-engine" id="af-engine">
           <div class="af-total"><strong id="af-total">–</strong><span>เหตุการณ์เข้า</span></div>
           <div class="af-core" aria-hidden="true">
-            <svg viewBox="0 0 32 36"><path d="M16 2c4 3 9 5 13 5v9c0 8-5 13-13 18C8 29 3 24 3 16V7c4 0 9-2 13-5Z"/><path d="m10 16 4 4 8-8"/></svg>
+            <svg class="af-rings" viewBox="0 0 200 200">
+              <circle class="ring ring-outer" cx="100" cy="100" r="95"/>
+              <circle class="ring ring-mid" cx="100" cy="100" r="80"/>
+              <circle class="scan" cx="100" cy="100" r="80"/>
+              <circle class="ring ring-inner" cx="100" cy="100" r="64"/>
+            </svg>
+            <span class="af-glow"></span>
+            <svg class="af-shield" viewBox="0 0 32 36"><path d="M16 2c4 3 9 5 13 5v9c0 8-5 13-13 18C8 29 3 24 3 16V7c4 0 9-2 13-5Z"/><path d="m10 16 4 4 8-8"/></svg>
           </div>
           <small>AI วิเคราะห์ → Policy → คนอนุมัติ</small>
         </div>

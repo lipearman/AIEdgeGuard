@@ -27,7 +27,20 @@ const WINDOW_TEXT = { "24h": "24 ชั่วโมงล่าสุด", "7d":
 const TOP_SOURCES = 6;
 const api = new URL("api/v1/", location.href);
 const svgNS = "http://www.w3.org/2000/svg";
-const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const motionButton = document.getElementById("af-motion");
+// On by default, even where the system asks for reduced motion; the button
+// on the page turns it off and the choice is remembered in this browser.
+function motionOn() {
+  return localStorage.getItem("af-motion") !== "off";
+}
+function applyMotion() {
+  const on = motionOn();
+  document.body.classList.toggle("motion-off", !on);
+  motionButton.setAttribute("aria-pressed", String(on));
+  motionButton.textContent = `ภาพเคลื่อนไหว: ${on ? "เปิด" : "ปิด"}`;
+  motionButton.setAttribute("aria-label", motionButton.textContent);
+  motionButton.title = "ค่าเริ่มต้นคือเปิด กดเพื่อสลับ";
+}
 
 const stage = document.getElementById("af-stage");
 const links = document.getElementById("af-links");
@@ -149,81 +162,127 @@ function point(node, side) {
   return { x: (side === "right" ? box.right : box.left) - base.left, y: box.top + box.height / 2 - base.top };
 }
 
-function path(d, width, color, attrs) {
-  const p = document.createElementNS(svgNS, "path");
-  p.setAttribute("d", d);
-  p.setAttribute("stroke", color);
-  p.setAttribute("stroke-width", width);
-  p.dataset.width = width;
-  for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, v);
-  links.append(p);
-  return p;
+function svg(tag, attrs, parent = links) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  parent.append(node);
+  return node;
 }
 
-function dots(p, id, n, total, color, attrs) {
-  if (reduceMotion.matches || !n) return;
-  const count = Math.min(4, 1 + Math.floor(Math.log10(n + 1)));
-  const duration = 3.2 + (1 - Math.min(1, n / Math.max(total, 1))) * 2.5;
-  for (let i = 0; i < count; i += 1) {
-    const c = document.createElementNS(svgNS, "circle");
-    c.setAttribute("r", "2.6");
-    c.setAttribute("fill", color);
-    c.setAttribute("class", "dot");
-    for (const [k, v] of Object.entries(attrs)) c.setAttribute(k, v);
-    const move = document.createElementNS(svgNS, "animateMotion");
-    move.setAttribute("dur", `${duration.toFixed(2)}s`);
-    move.setAttribute("begin", `${((duration / count) * i).toFixed(2)}s`);
-    move.setAttribute("repeatCount", "indefinite");
-    const mpath = document.createElementNS(svgNS, "mpath");
-    mpath.setAttribute("href", `#${id}`);
-    move.append(mpath);
-    c.append(move);
-    links.append(c);
-  }
+// A soft band whose opacity rises toward the engine, so many alerts read as a
+// wide funnel into it, with a thin crisp line on top that carries the colour.
+function gradient(defs, id, x1, x2, color, from, to) {
+  const g = svg("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1, y1: 0, x2, y2: 0 }, defs);
+  svg("stop", { offset: "0", "stop-color": color, "stop-opacity": from }, g);
+  svg("stop", { offset: "1", "stop-color": color, "stop-opacity": to }, g);
+  return `url(#${id})`;
+}
+
+function flow(defs, key, attrs, d, x1, x2, n, width, color, bandColor, toward) {
+  const [from, to] = toward === "in" ? [0.04, 0.32] : [0.3, 0.12];
+  const ribbon = svg("path", {
+    d, class: "ribbon", stroke: gradient(defs, `g-${key}`, x1, x2, bandColor, from, to),
+    "stroke-width": width(n), "data-width": width(n), ...attrs,
+  });
+  const line = svg("path", {
+    id: `p-${key}`, d, class: "line", stroke: n ? color : "#cfd5dd", "stroke-width": n ? 1.4 : 1,
+    ...(n ? {} : { "stroke-dasharray": "2 5" }), ...attrs,
+  });
+  state.paths.push({ key, ribbon, line, n, color, attrs });
+  return line;
+}
+
+function dot(key, n, color, attrs, total) {
+  if (!motionOn() || !n) return;
+  const duration = 7 - 3 * Math.min(1, Math.sqrt(n / Math.max(total, 1)));
+  const c = svg("circle", { r: "2.3", fill: color, class: "dot", ...attrs });
+  const move = svg("animateMotion", {
+    dur: `${duration.toFixed(2)}s`, begin: `-${(Math.random() * duration).toFixed(2)}s`, repeatCount: "indefinite",
+  }, c);
+  svg("mpath", { href: `#p-${key}` }, move);
 }
 
 function draw() {
   links.replaceChildren();
+  state.paths = [];
   const data = state.data;
   if (!data || getComputedStyle(links).display === "none") return;
   const base = stage.getBoundingClientRect();
   links.setAttribute("viewBox", `0 0 ${base.width} ${base.height}`);
+  const defs = svg("defs", {});
   const core = document.querySelector(".af-core").getBoundingClientRect();
   const cx = core.left + core.width / 2 - base.left;
   const cy = core.top + core.height / 2 - base.top;
-  const r = core.width / 2 + 14;
+  const outer = core.width / 2;
+  const inner = core.width * 0.36;
   const total = Math.max(data.total, 1);
-  const width = (n) => (n ? 1.4 + 15 * Math.sqrt(n / total) : 1);
+  const width = (n) => (n ? 2 + 26 * Math.sqrt(n / total) : 0);
   state.width = width;
-  const spread = (i, count) => (count < 2 ? 0 : ((i / (count - 1)) - 0.5) * r * 1.1);
+  // Where the lines meet the engine they stack into one band.
+  const band = (widths) => {
+    const gap = 2;
+    const height = widths.reduce((sum, w) => sum + Math.max(w, 2), 0) + gap * (widths.length - 1);
+    const scale = Math.min(1, (core.height * 0.7) / Math.max(height, 1));
+    let y = cy - (height * scale) / 2;
+    return widths.map((w) => {
+      const at = y + (Math.max(w, 2) * scale) / 2;
+      y += (Math.max(w, 2) + gap) * scale;
+      return at;
+    });
+  };
 
+  const sourceY = band(state.sources.map((item) => width(item.total)));
   state.sources.forEach((item, i) => {
     const anchor = sourceList.querySelector(`[data-source="${CSS.escape(item.source)}"] .anchor`);
     const a = point(anchor, "right");
-    const bx = cx - r;
-    const by = cy + spread(i, state.sources.length);
-    const mid = (a.x + bx) / 2;
-    const id = `src-${i}`;
-    const p = path(`M${a.x},${a.y} C${mid},${a.y} ${mid},${by} ${bx},${by}`, width(item.total), "#c9ced6", {
-      id, "data-source": item.source, opacity: "0.85",
-    });
-    dots(p, id, item.total, total, sourceMeta(item.source, item)[2], { "data-source": item.source });
+    const edge = cx - outer - 10;
+    const by = sourceY[i];
+    const mid = a.x + (edge - a.x) * 0.55;
+    const color = sourceMeta(item.source, item)[2];
+    const attrs = { "data-source": item.source };
+    const d = `M${a.x},${a.y} C${mid},${a.y} ${mid},${by} ${edge},${by} L${cx - inner},${by}`;
+    flow(defs, `s${i}`, attrs, d, a.x, cx - inner, item.total, width, color, "#94a3b8", "in");
+    dot(`s${i}`, item.total, color, attrs, total);
   });
 
+  const outcomeY = band(data.outcomes.map((outcome) => width(outcome.count)));
   data.outcomes.forEach((outcome, j) => {
     const anchor = outcomeList.querySelector(`[data-outcome="${outcome.key}"] .anchor`);
     const b = point(anchor, "left");
-    const ax = cx + r;
-    const ay = cy + spread(j, data.outcomes.length);
-    const mid = (ax + b.x) / 2;
-    const color = outcome.count ? OUTCOMES[outcome.key][2] : "#dfe3e8";
-    const id = `out-${j}`;
-    const p = path(`M${ax},${ay} C${mid},${ay} ${mid},${b.y} ${b.x},${b.y}`, width(outcome.count), color, {
-      id, "data-outcome": outcome.key, opacity: outcome.count ? "0.55" : "0.9",
-    });
-    dots(p, id, outcome.count, total, color, { "data-outcome": outcome.key });
+    const edge = cx + outer + 10;
+    const ay = outcomeY[j];
+    const mid = edge + (b.x - edge) * 0.45;
+    const color = OUTCOMES[outcome.key][2];
+    const attrs = { "data-outcome": outcome.key };
+    const d = `M${cx + inner},${ay} L${edge},${ay} C${mid},${ay} ${mid},${b.y} ${b.x},${b.y}`;
+    flow(defs, `o${j}`, attrs, d, cx + inner, b.x, outcome.count, width, color, outcome.count ? color : "#cbd5e1", "out");
+    dot(`o${j}`, outcome.count, color, attrs, total);
   });
 }
+
+// Every few seconds one path lights up and a comet runs along it, cycling
+// through the paths that carry alerts. Paused while a person hovers or picks one.
+function spotlight() {
+  if (!motionOn() || state.focus || document.hidden || !state.paths?.length) return;
+  const live = state.paths.filter((p) => p.n);
+  if (!live.length) return;
+  state.spot = ((state.spot ?? -1) + 1) % live.length;
+  const pick = live[state.spot];
+  for (const p of state.paths) {
+    p.line.classList.toggle("spot", p === pick);
+    p.ribbon.classList.toggle("spot", p === pick);
+  }
+  const comet = svg("circle", { r: "4", fill: pick.color, class: "comet", style: `color:${pick.color}`, ...pick.attrs });
+  const move = svg("animateMotion", { dur: "1.8s", begin: "indefinite", fill: "freeze" }, comet);
+  svg("mpath", { href: `#${pick.line.id}` }, move);
+  move.beginElement();
+  setTimeout(() => {
+    comet.remove();
+    pick.line.classList.remove("spot");
+    pick.ribbon.classList.remove("spot");
+  }, 2600);
+}
+setInterval(spotlight, 3200);
 
 function bind(button, focus) {
   const enter = () => { if (!state.locked) setFocus(focus); };
@@ -264,11 +323,11 @@ function applyFocus() {
     const keep = !focus || (s ? related.source.has(s) : related.outcome.has(o));
     if (keep) node.removeAttribute("data-dim");
     else node.setAttribute("data-dim", "");
-    if (node.tagName !== "path" || !state.width) continue;
+    if (!node.classList?.contains("ribbon") || !state.width) continue;
     let n = null;
     if (focus?.type === "source" && o) n = byKey[focus.key]?.outcomes[o] || 0;
     if (focus?.type === "outcome" && s) n = byKey[s]?.outcomes[focus.key] || 0;
-    node.setAttribute("stroke-width", n === null ? node.dataset.width : state.width(n));
+    node.setAttribute("stroke-width", n === null ? node.getAttribute("data-width") : state.width(n));
   }
   for (const button of sourceList.querySelectorAll("[data-source]")) {
     const key = button.dataset.source;
@@ -316,6 +375,13 @@ for (const button of document.querySelectorAll("[data-window]")) {
     load();
   });
 }
+applyMotion();
+motionButton.addEventListener("click", () => {
+  localStorage.setItem("af-motion", motionOn() ? "off" : "on");
+  applyMotion();
+  draw();
+  applyFocus();
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.locked) { state.locked = false; setFocus(null); }
 });
