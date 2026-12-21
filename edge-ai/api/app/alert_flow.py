@@ -67,7 +67,7 @@ SELECT inc.source,
          WHEN inc.analysis IS NULL AND inc.queued_at IS NOT NULL THEN 'queued'
          WHEN inc.analysis IS NULL THEN 'not_picked'
          WHEN inc.analysis->'execution_provenance'->>'execution'
-              IN ('skipped_daily_limit','timeout','invalid_answer') THEN 'ai_skipped'
+              IN ('skipped_daily_limit','timeout','invalid_answer','lost_from_queue') THEN 'ai_skipped'
          WHEN COALESCE(inc.analysis->'recommended_action'->>'action_type','none')
               IN ('none','') THEN 'no_action'
          ELSE 'proposed_only'

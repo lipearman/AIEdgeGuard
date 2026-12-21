@@ -8,6 +8,7 @@ import json
 import re
 import time
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 import redis.asyncio as aioredis
@@ -17,12 +18,20 @@ from app.redaction import redact_text
 
 MAX_OUTPUT_TOKENS = 4000
 COOLDOWN_SECONDS = 60
+MAX_PROVIDER_PAUSE_SECONDS = 86400  # never trust a Retry-After longer than a day
 _cooldown_until = 0.0
 _catalog: tuple[float, list[str]] = (0.0, [])
 
 
 class LLMBudgetExceeded(ValueError):
     """The daily call limit is used up (or cannot be checked)."""
+
+
+class LLMCoolingDown(httpx.ConnectError):
+    """A recent failure (or the provider's Retry-After) says not to call yet; nothing was sent."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
 
 
 class LLMConfigError(ValueError):
@@ -65,10 +74,35 @@ async def _spend(operator: bool, tool_finding: bool = False) -> None:
         raise LLMBudgetExceeded("Daily external LLM call limit reached")
 
 
+def _retry_after(response: httpx.Response) -> float | None:
+    """Seconds the provider asked us to wait (Retry-After: seconds or HTTP date)."""
+    value = (response.headers.get("retry-after") or "").strip()
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+    return min(max(seconds, COOLDOWN_SECONDS), MAX_PROVIDER_PAUSE_SECONDS)
+
+
+def _pause_for(exc: httpx.HTTPError) -> float:
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+        return _retry_after(exc.response) or COOLDOWN_SECONDS
+    return COOLDOWN_SECONDS
+
+
 async def _failed(exc: httpx.HTTPError) -> None:
-    """Pause further calls; give the call back if the provider did no work."""
+    """Pause further calls; give the call back if the provider did no work.
+
+    On 429 the pause follows the provider's Retry-After (a used-up daily quota
+    says to wait hours), so the worker stops asking every minute.
+    """
     global _cooldown_until
-    _cooldown_until = time.monotonic() + COOLDOWN_SECONDS
+    _cooldown_until = time.monotonic() + _pause_for(exc)
     if isinstance(exc, (httpx.HTTPStatusError, httpx.ConnectError, httpx.ConnectTimeout)):
         try:
             async with aioredis.from_url(
@@ -81,7 +115,8 @@ async def _failed(exc: httpx.HTTPError) -> None:
 
 def _check_cooldown() -> None:
     if time.monotonic() < _cooldown_until:
-        raise httpx.ConnectError("External LLM failed recently; waiting before retry")
+        wait = int(_cooldown_until - time.monotonic())
+        raise LLMCoolingDown(f"External LLM failed recently; waiting {wait}s before retry")
 
 
 def _body(system: str, user: str, **extra) -> dict:

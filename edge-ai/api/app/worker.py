@@ -18,7 +18,7 @@ from app.agents.analysis import analyze_event, provenance, provided_citations
 from app.config import settings
 from app.integrations import db
 from app.tool_findings import KINDS
-from app.integrations.openai_client import LLMBudgetExceeded, LLMConfigError
+from app.integrations.openai_client import LLMBudgetExceeded, LLMConfigError, LLMCoolingDown
 
 STREAM = "edge:events"
 GROUP = "workers"
@@ -56,6 +56,10 @@ async def _drain_pending(r, min_idle_time: int = 60_000) -> int:
         for msg_id, fields in messages:
             try:
                 await _process(r, msg_id, fields)
+            except LLMCoolingDown as exc:
+                # Still pending; the rest would fail the same way. Try again next round.
+                sys.stderr.write(f"[worker] drain paused: {exc}\n")
+                return claimed
             except Exception as exc:  # noqa: BLE001
                 sys.stderr.write(f"[worker] drain {msg_id} failed: {exc}\n")
             claimed += 1

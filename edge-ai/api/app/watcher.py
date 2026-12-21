@@ -26,6 +26,9 @@ STREAM = "edge:events"
 async def publish_pending(r) -> int:
     """Publish persisted events; a crash may duplicate a delivery, never lose it."""
     await db.requeue_skipped(list(KINDS))
+    requeued, skipped = await db.recover_lost_queue()
+    if requeued or skipped:
+        sys.stderr.write(f"[watcher] lost from queue: requeued {requeued}, marked skipped {skipped}\n")
     rows = await db.list_unqueued()
     for payload in rows:
         await r.xadd(STREAM, {"json": json.dumps(payload)})
