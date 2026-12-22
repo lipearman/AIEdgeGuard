@@ -62,6 +62,15 @@ allowlist:
     - Brute Force Attempt
   min_confidence: 0.6
   min_severities: [high, medium]
+# Our own hosts. A block or rate limit on them is never proposed at all (the
+# verdict is deny): it would cut off the security host itself, the gateway, or
+# every visitor (all Funnel traffic reaches the gateway from the ingress
+# bridge). Suricata sees their normal traffic (SSDP, many SSH sessions) as
+# scans, which used to leave hundreds of requests nobody could approve.
+own_infrastructure:
+  - 192.168.1.28/32 # ai-edge-server on the LAN
+  - 100.69.7.7/32 # ai-edge-server on the tailnet
+  - 172.30.42.0/24 # gateway ingress bridge: Funnel entry (.1), Traefik, CrowdSec
 protected_ranges: # NEVER auto-blocked — human approval only
   - 127.0.0.0/8
   - 10.0.0.0/8

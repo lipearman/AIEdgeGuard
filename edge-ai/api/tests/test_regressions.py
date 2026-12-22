@@ -71,6 +71,16 @@ class PolicyTests(unittest.TestCase):
         for country in ("TH", ""):
             self.assertEqual(self.evaluate(country=country).action, "rate_limit")
 
+    def test_own_infrastructure_is_never_proposed(self):
+        for ip in ("192.168.1.28", "100.69.7.7", "172.30.42.1", "172.30.42.5"):
+            for action in ("temporary_ip_block", "rate_limit"):
+                d = self.evaluate(source_ip=ip, proposal={"action_type": action, "target": "source_ip"})
+                self.assertEqual(d.verdict, "deny", (ip, action))
+                self.assertIn("own infrastructure", d.reason)
+        # other LAN, tailnet and docker addresses still wait for a human
+        for ip in ("192.168.1.29", "100.96.132.9", "172.30.43.1"):
+            self.assertEqual(self.evaluate(source_ip=ip).verdict, "pending_approval", ip)
+
     def test_office_public_ip_needs_a_human(self):
         d = self.evaluate(source_ip="183.89.75.88")
         self.assertEqual(d.verdict, "pending_approval")
