@@ -38,5 +38,29 @@ class Shape(unittest.TestCase):
             self.assertIn(f"'{key}'", alert_flow.FLOW_SQL)
 
 
+class Events(unittest.TestCase):
+    def test_events_carry_counts_and_a_cursor_only(self):
+        now = datetime(2026, 12, 22, tzinfo=UTC)
+        settled = [("suricata", "no_action", 3, now), ("wazuh", "no_action", 2, now), ("wazuh", "needs_you", 1, now)]
+        out = alert_flow.shape_events((now, 120, 45), [("wazuh", 2), ("suricata", 5)], settled, False)
+        self.assertEqual(out["cursor"], {"i": 120, "d": 45, "t": now})
+        self.assertEqual(out["arrived"], [{"source": "suricata", "n": 5}, {"source": "wazuh", "n": 2}])
+        self.assertEqual(out["settled"], [{"outcome": "needs_you", "n": 1}, {"outcome": "no_action", "n": 5}])
+        self.assertNotIn("source_ip", repr(out))
+
+    def test_reset_has_no_events(self):
+        now = datetime(2026, 12, 22, tzinfo=UTC)
+        out = alert_flow.shape_events((now, 1, 1), [], [], True)
+        self.assertTrue(out["reset"])
+        self.assertEqual((out["arrived"], out["settled"]), ([], []))
+
+    def test_settled_uses_the_same_outcome_rules_as_the_totals(self):
+        head, tail = alert_flow.FLOW_SQL.split("WHERE", 1)[0], alert_flow.FLOW_SQL.split("dec AS", 1)[1]
+        self.assertTrue(alert_flow.SETTLED_SQL.startswith(head))
+        self.assertTrue(alert_flow.SETTLED_SQL.endswith(tail))
+        self.assertIn("analyzed_at > %(t0)s", alert_flow.SETTLED_SQL)
+        self.assertIn("d.executed_at > %(t0)s", alert_flow.SETTLED_SQL)
+
+
 if __name__ == "__main__":
     unittest.main()

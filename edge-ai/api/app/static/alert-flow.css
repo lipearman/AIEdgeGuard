@@ -83,7 +83,14 @@ button { font: inherit; }
 .af-links .line { opacity: .75; }
 .af-links .line.spot { opacity: 1; stroke-width: 2.4; }
 .af-links .ribbon.spot { filter: saturate(1.6) brightness(.95); }
-.af-links .dot { opacity: .85; }
+.af-links .dot { opacity: .35; }
+.af-links .live-dot { filter: drop-shadow(0 0 5px currentColor); }
+.af-links .live-label { font: 600 12px/1 "Barlow Condensed", sans-serif; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.af-links .live-dot[data-dim] { opacity: .15; }
+.af-core.af-hit::after { content: ""; position: absolute; inset: 18%; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); animation: af-hit .7s ease-out; pointer-events: none; }
+.af-item.af-hit .num { display: inline-block; animation: af-bump .7s ease-out; }
+@keyframes af-hit { from { transform: scale(.9); opacity: .9; } to { transform: scale(1.25); opacity: 0; } }
+@keyframes af-bump { 0% { transform: scale(1); } 30% { transform: scale(1.25); } 100% { transform: scale(1); } }
 .af-links .comet { filter: drop-shadow(0 0 4px currentColor); }
 .af-stage.is-focus .af-links .line:not([data-dim]) { opacity: 1; stroke-width: 2.2; }
 .af-links .dot { transition: opacity .2s; }
