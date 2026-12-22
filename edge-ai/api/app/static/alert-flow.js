@@ -933,6 +933,41 @@ function aiText(alertId, analysis) {
   return box;
 }
 
+// Updates waiting to be installed (daily check on the server). Shown only to a
+// signed-in user; anyone else gets 401/403 and sees nothing.
+async function loadUpdates() {
+  const box = document.getElementById("af-updates");
+  const headers = { "X-EdgeGuard-Request": "1" };
+  const key = sessionStorage.getItem("opkey");
+  if (key && key !== "@session") headers["X-Operation-Key"] = key;
+  let data;
+  try {
+    const response = await fetch(new URL("alert-flow/updates", api), { headers, credentials: "same-origin" });
+    if (!response.ok) return;
+    data = await response.json();
+  } catch {
+    return;
+  }
+  // A new major line alone (Wazuh 5 while 4.x is still patched) is no reason to nag.
+  const waiting = data.items.filter((x) => x.state === "update");
+  if (!waiting.length && !data.stale) { box.hidden = true; return; }
+  box.replaceChildren();
+  const details = el("details");
+  const when = data.checked_at ? new Date(data.checked_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "–";
+  details.append(el("summary", "", waiting.length
+    ? `มีอัปเดตที่ควรติดตั้ง ${waiting.length} รายการ · ตรวจล่าสุด ${when}`
+    : `ตัวตรวจอัปเดตไม่ได้รันมาเกิน 3 วัน · ตรวจล่าสุด ${when}`));
+  const list = el("ul");
+  for (const x of data.items.filter((y) => y.state === "update" || y.state === "major")) {
+    const target = x.state === "major" ? `มีรุ่นหลักใหม่ ${x.major} (ยังไม่จำเป็นต้องย้าย)` : x.latest ? `${x.current} → ${x.latest}` : x.current;
+    list.append(el("li", x.state, `${x.name}: ${target}${x.note ? ` · ${x.note}` : ""}`));
+  }
+  details.append(list, el("p", "af-muted", "ระบบตรวจทุกวันแต่ไม่ติดตั้งเอง ผู้ดูแลเลือกเวลาอัปเดตเอง"));
+  box.append(details);
+  box.hidden = false;
+}
+loadUpdates();
+
 async function explain(alertId) {
   const headers = { "X-EdgeGuard-Request": "1" };
   const key = sessionStorage.getItem("opkey");

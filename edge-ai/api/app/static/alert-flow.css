@@ -308,3 +308,11 @@ button { font: inherit; }
 .af-motion[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-line); }
 .af-theme:hover, .af-motion:hover { color: var(--ink); }
 .motion-off * { transition: none !important; animation: none !important; }
+
+/* Updates waiting to be installed (signed-in users only). */
+.af-updates { margin: 0 0 12px; padding: 8px 14px; border: 1px solid color-mix(in srgb, #f59e0b 55%, var(--line)); border-radius: 10px; background: color-mix(in srgb, #f59e0b 9%, var(--card)); font-size: 13px; color: var(--ink); }
+.af-updates summary { cursor: pointer; font-weight: 600; color: #d97706; }
+.af-updates ul { margin: 8px 0 4px; padding-left: 20px; }
+.af-updates li { margin: 2px 0; }
+.af-updates li.major { color: var(--muted); }
+.af-updates p { margin: 4px 0 0; font-size: 12px; }

@@ -144,6 +144,18 @@ class Recent(unittest.TestCase):
         self.assertEqual(translate_cli.pack(rows, skip), ["b" * 1000, "c" * 1500])
         self.assertIn("a" * 5000, skip)
 
+    def test_updates_are_shaped_and_aged(self):
+        now = datetime(2026, 12, 22, 12, tzinfo=UTC)
+        data = {"checked_at": "2026-12-22T00:05:00+00:00", "items": [
+            {"name": "Traefik", "state": "update", "current": "3.6.21", "latest": "3.8.3"},
+            {"name": "Wazuh", "state": "major", "current": "4.14.12", "major": "5.0.0"},
+            {"name": "Falco", "state": "ok"}, {"name": "bad", "state": "<script>"}, "junk"]}
+        out = alert_flow.shape_updates(data, now)
+        self.assertEqual((out["pending"], out["stale"], len(out["items"])), (1, False, 3))
+        self.assertTrue(alert_flow.shape_updates({}, now)["stale"])
+        old = {**data, "checked_at": "2026-12-18T00:00:00+00:00"}
+        self.assertTrue(alert_flow.shape_updates(old, now)["stale"])
+
     def test_traffic_from_the_ip_is_summarised(self):
         t = datetime(2026, 12, 22, 9, 19, tzinfo=UTC)
         rows = [(t, "GET", "/phpinfo2.php", "h", 404, "", 54),

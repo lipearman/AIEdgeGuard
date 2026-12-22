@@ -13,7 +13,10 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
+from pathlib import Path as FilePath
+
 from app import identity
+from app.config import settings
 from app.agents.analysis import steps
 from app.redaction import restore_internal_ips
 from app.integrations import db, ollama_client
@@ -619,6 +622,41 @@ EXPLAIN_WRITE_SQL = """
 UPDATE incidents SET analysis = analysis || %(patch)s::jsonb
  WHERE alert_id = %(alert_id)s AND analysis->>'reasoning' = %(reasoning)s
 """
+
+
+# What the daily update check (edge-guard/scanners/update_check.py) found. Only
+# for signed-in users: software versions tell an attacker what to try, and this
+# page is public through the Funnel.
+UPDATE_STATES = {"ok", "update", "major", "unknown"}
+
+
+def shape_updates(data, now):
+    items = []
+    for x in (data.get("items") or [])[:20]:
+        if not isinstance(x, dict) or x.get("state") not in UPDATE_STATES:
+            continue
+        items.append({k: str(x.get(k) or "")[:200] for k in ("name", "kind", "current", "latest", "major", "state", "note")})
+    try:
+        age = (now - datetime.fromisoformat(data["checked_at"])).total_seconds() / 86400
+    except (KeyError, TypeError, ValueError):
+        age = None
+    return {
+        "checked_at": data.get("checked_at"),
+        "stale": age is None or age > 3,
+        "pending": sum(1 for x in items if x["state"] == "update"),
+        "items": items,
+    }
+
+
+@router.get("/updates")
+async def alert_flow_updates(response: Response, who=Depends(identity.require("analyst"))):
+    response.headers["Cache-Control"] = "no-store"
+    path = FilePath(settings.sensor_directory) / "findings" / "updates.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    return shape_updates(data if isinstance(data, dict) else {}, datetime.now(UTC))
 
 
 @router.post("/incident/{alert_id}/explain")
