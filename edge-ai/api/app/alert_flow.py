@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
+from psycopg.rows import dict_row
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
 from pathlib import Path as FilePath
@@ -627,6 +628,44 @@ UPDATE incidents SET analysis = analysis || %(patch)s::jsonb
 # What the daily update check (edge-guard/scanners/update_check.py) found. Only
 # for signed-in users: software versions tell an attacker what to try, and this
 # page is public through the Funnel.
+AUTO_LABEL = "auto (policy L1)"  # app.agents.decider.AUTO_LABEL
+AUTO_SQL = """
+SELECT id, created_at, executed_at, action, target, duration_seconds, status,
+       policy_reason, incident_alert_id
+  FROM decisions
+ WHERE decided_by = %(label)s AND created_at > now() - interval '7 days'
+ ORDER BY id DESC LIMIT 50
+"""
+
+
+def shape_auto(rows, now):
+    """Actions the policy ran with no human, newest first; `active` while the
+    block or rate limit is still in force (and so can be lifted)."""
+    items = []
+    for r in rows:
+        ran = r.get("executed_at")
+        ends = ran + timedelta(seconds=int(r.get("duration_seconds") or 0)) if ran else None
+        active = r.get("status") == "executed" and ends is not None and ends > now
+        items.append({
+            "id": r["id"], "at": (ran or r["created_at"]).isoformat(),
+            "ends": ends.isoformat() if ends else None, "action": r["action"],
+            "target": r["target"], "status": r["status"], "active": active,
+            "reason": r.get("policy_reason") or "", "alert_id": r.get("incident_alert_id") or "",
+        })
+    return {"auto_execute": bool(settings.defense_auto_execute), "items": items,
+            "active": sum(1 for x in items if x["active"])}
+
+
+@router.get("/auto-actions")
+async def alert_flow_auto_actions(response: Response, who=Depends(identity.require("analyst"))):
+    response.headers["Cache-Control"] = "no-store"
+    async with await db._connect() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(AUTO_SQL, {"label": AUTO_LABEL})
+            rows = await cur.fetchall()
+    return shape_auto(rows, datetime.now(UTC))
+
+
 UPDATE_STATES = {"ok", "update", "major", "unknown"}
 
 

@@ -19,30 +19,33 @@ from app.config import settings
 from app.integrations import db
 
 ENFORCING_ACTIONS = ("temporary_ip_block", "rate_limit")
+AUTO_LABEL = "auto (policy L1)"
 
 
 async def decide_pending_once() -> int:
     pending = await db.list_analyzed_without_decision()
     decided = 0
     # cooldown window is policy-owned; read it once per tick
-    cooldown_seconds = int(
-        (decision.load_policy().get("defaults") or {}).get("cooldown_seconds") or 1800
-    )
+    policy = decision.load_policy()
+    cooldown_seconds = int((policy.get("defaults") or {}).get("cooldown_seconds") or 1800)
+    known_days = int((policy.get("auto_guard") or {}).get("known_user_window_days") or 7)
     for inc in pending:
         analysis = inc["analysis"] or {}
         proposal = analysis.get("recommended_action") or {}
         target = decision.resolve_target(proposal, inc["source_ip"] or "")
-        action = str(proposal.get("action_type") or "none").strip()
-        # the cooldown counts earlier enforcements of the SAME action
-        recent = (
-            await db.count_recent_blocks(
-                target,
-                cooldown_seconds,
-                action=action if action in ENFORCING_ACTIONS else "temporary_ip_block",
-            )
-            if target
-            else 0
-        )
+        # the cooldown counts every earlier enforcement on this target: a block
+        # may be softened to a rate limit below, and an operator's undo
+        # ("reverted") must not be followed by the same action at once
+        recent = 0
+        known = 0
+        if target:
+            for each in ENFORCING_ACTIONS:
+                recent += await db.count_recent_blocks(target, cooldown_seconds, action=each)
+            try:
+                known = await db.count_known_user_hits(target, known_days)
+            except Exception as exc:  # no history = no automatic action
+                sys.stderr.write(f"[decider] known-user lookup failed: {exc}\n")
+                known = None
         d = decision.evaluate(
             proposal=proposal,
             attack_type=analysis.get("attack_type") or "",
@@ -54,6 +57,8 @@ async def decide_pending_once() -> int:
             prompt_injection_suspected=bool(
                 analysis.get("prompt_injection_suspected", False)
             ),
+            known_user_hits=known,
+            country=inc.get("country") or "",
         )
         if d.verdict == "approve" and settings.defense_auto_execute:
             status = "auto_execute"
@@ -82,6 +87,7 @@ async def decide_pending_once() -> int:
 
         # L1 auto-execution ONLY when explicitly enabled AND policy approved
         if status == "auto_execute":
+            await db.set_decided_by(decision_id, AUTO_LABEL)
             result = await defense.execute_stored(
                 decision_id, expected_status="auto_execute"
             )

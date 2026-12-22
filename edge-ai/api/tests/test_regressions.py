@@ -58,6 +58,19 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertEqual(d.verdict, "deny")
 
+    def test_known_user_needs_a_human(self):
+        self.assertEqual(self.evaluate(known_user_hits=19, country="US").verdict, "approve")
+        d = self.evaluate(known_user_hits=20, country="US")
+        self.assertEqual(d.verdict, "pending_approval")
+        self.assertIn("likely a real user", d.reason)
+        self.assertEqual(self.evaluate(known_user_hits=None).verdict, "pending_approval")
+
+    def test_approved_actions_are_softened(self):
+        foreign = self.evaluate(country="us")
+        self.assertEqual((foreign.action, foreign.duration_seconds), ("temporary_ip_block", 900))
+        for country in ("TH", ""):
+            self.assertEqual(self.evaluate(country=country).action, "rate_limit")
+
     def test_office_public_ip_needs_a_human(self):
         d = self.evaluate(source_ip="183.89.75.88")
         self.assertEqual(d.verdict, "pending_approval")
@@ -250,12 +263,63 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(db, "list_analyzed_without_decision", return_value=[incident]),
             patch.object(db, "count_recent_blocks", return_value=0),
+            patch.object(db, "count_known_user_hits", return_value=0),
             patch.object(db, "create_decision", return_value=1) as create,
             patch.object(defense, "execute_stored") as execute,
             patch.object(decider.settings, "defense_auto_execute", True),
         ):
             await decider.decide_pending_once()
             self.assertEqual(create.await_args.kwargs["status"], "pending_approval")
+            execute.assert_not_awaited()
+
+    def auto_incident(self, country=""):
+        return {
+            "alert_id": "x",
+            "source_ip": "23.111.156.86",
+            "severity": "high",
+            "country": country,
+            "analysis": {
+                "confidence": 0.9,
+                "attack_type": "Sensitive File Probe",
+                "needs_human_review": False,
+                "recommended_action": {"action_type": "temporary_ip_block", "duration_seconds": 3600},
+            },
+        }
+
+    async def run_decider(self, incident, known):
+        lookup = (
+            {"side_effect": RuntimeError("db")} if known is None else {"return_value": known}
+        )
+        with (
+            patch.object(db, "list_analyzed_without_decision", return_value=[incident]),
+            patch.object(db, "count_recent_blocks", return_value=0),
+            patch.object(db, "count_known_user_hits", **lookup),
+            patch.object(db, "create_decision", return_value=7) as create,
+            patch.object(db, "set_decided_by") as decided,
+            patch.object(defense, "execute_stored", return_value={"ok": True}) as execute,
+            patch.object(decider.settings, "defense_auto_execute", True),
+        ):
+            await decider.decide_pending_once()
+        return create.await_args.kwargs, decided, execute
+
+    async def test_auto_block_of_foreign_scanner_is_short_and_labelled(self):
+        row, decided, execute = await self.run_decider(self.auto_incident("US"), 0)
+        self.assertEqual(row["status"], "auto_execute")
+        self.assertEqual(row["action"], "temporary_ip_block")
+        self.assertEqual(row["duration_seconds"], 900)
+        decided.assert_awaited_once_with(7, decider.AUTO_LABEL)
+        execute.assert_awaited_once()
+
+    async def test_auto_action_on_local_or_unknown_country_is_a_rate_limit(self):
+        for country in ("TH", ""):
+            row, _, execute = await self.run_decider(self.auto_incident(country), 0)
+            self.assertEqual(row["action"], "rate_limit")
+            execute.assert_awaited_once()
+
+    async def test_known_user_or_missing_history_waits_for_a_human(self):
+        for known in (20, None):
+            row, _, execute = await self.run_decider(self.auto_incident("US"), known)
+            self.assertEqual(row["status"], "pending_approval")
             execute.assert_not_awaited()
 
 

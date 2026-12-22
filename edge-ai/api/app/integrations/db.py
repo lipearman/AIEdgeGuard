@@ -695,10 +695,26 @@ async def count_recent_blocks(
             SELECT count(*) FROM decisions
              WHERE target = %s
                AND action = %s
-               AND status = 'executed'
+               AND status IN ('executed', 'reverted')
                AND executed_at > now() - make_interval(secs => %s)
             """,
             (target, action, max(0, int(window_seconds))),
+        )
+        row = await cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+async def count_known_user_hits(ip: str, days: int) -> int:
+    """Successful (2xx/3xx) requests this IP made through the gateway: a real
+    user of our apps, not a scanner hitting paths that do not exist."""
+    async with await _connect() as conn:
+        cur = await conn.execute(
+            """
+            SELECT count(*) FROM gateway_requests
+             WHERE source_ip = %s AND status BETWEEN 200 AND 399
+               AND observed_at > now() - make_interval(days => %s)
+            """,
+            (ip, max(1, int(days))),
         )
         row = await cur.fetchone()
     return int(row[0]) if row else 0
@@ -708,7 +724,8 @@ async def list_analyzed_without_decision() -> list[dict]:
     async with await _connect() as conn:
         cur = await conn.execute(
             """
-            SELECT i.alert_id, i.source_ip, i.severity, i.reason, i.analysis
+            SELECT i.alert_id, i.source_ip, i.severity, i.reason, i.analysis,
+                   coalesce(i.event->'event'->'source'->>'cn', '') AS country
               FROM incidents i
              WHERE i.analysis IS NOT NULL
                AND NOT EXISTS (
@@ -718,7 +735,7 @@ async def list_analyzed_without_decision() -> list[dict]:
             """
         )
         rows = await cur.fetchall()
-    cols = ["alert_id", "source_ip", "severity", "reason", "analysis"]
+    cols = ["alert_id", "source_ip", "severity", "reason", "analysis", "country"]
     out = []
     for r in rows:
         d = dict(zip(cols, r))

@@ -190,6 +190,32 @@ class TwoPerson(unittest.IsolatedAsyncioTestCase):
         d = await db.get_decision(r.json()["decision_id"])
         self.assertEqual((d["action"], d["status"], d["decided_by"]), ("remove_rate_limit", "executed", "user_session_totp:alice"))
 
+    async def test_revert_lifts_an_executed_block_once(self):
+        alice = await self.user("alice", "responder")
+        did = await db.create_decision("x", "temporary_ip_block", "203.0.113.7", 900, 0.9, "high", "approve", "r", [], "auto_execute")
+        await db.update_decision_status(did, "executed")  # sets executed_at
+        pending = await db.create_decision("y", "rate_limit", "203.0.113.8", 900, 0.9, "high", "approve", "r", [], "pending_approval")
+        with patch.object(defense, "execute", AsyncMock(return_value={"ok": True})) as run:
+            r = await alice.post(f"/api/v1/decisions/{did}/revert", json={"reason": "false positive"}, headers=H)
+            again = await alice.post(f"/api/v1/decisions/{did}/revert", headers=H)
+            waiting = await alice.post(f"/api/v1/decisions/{pending}/revert", headers=H)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((again.status_code, waiting.status_code), (409, 409))
+        self.assertEqual(run.await_args.args[:2], ("remove_ip_block", "203.0.113.7"))
+        self.assertEqual((await db.get_decision(did))["status"], "reverted")
+        undo = await db.get_decision(r.json()["undo_decision_id"])
+        self.assertEqual((undo["action"], undo["decided_by"]), ("remove_ip_block", "user_session_totp:alice"))
+        # still counts for the cooldown: no automatic repeat right after an undo
+        self.assertEqual(await db.count_recent_blocks("203.0.113.7", 1800), 1)
+
+    async def test_failed_revert_keeps_the_action_in_force(self):
+        alice = await self.user("alice", "responder")
+        did = await db.create_decision("x", "rate_limit", "203.0.113.7", 900, 0.9, "high", "approve", "r", [], "executed")
+        with patch.object(defense, "execute", AsyncMock(return_value={"ok": False, "detail": "redis down"})):
+            r = await alice.post(f"/api/v1/decisions/{did}/revert", headers=H)
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual((await db.get_decision(did))["status"], "executed")
+
 
 if __name__ == "__main__":
     unittest.main()

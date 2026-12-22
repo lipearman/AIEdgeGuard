@@ -35,6 +35,19 @@ host_isolation:
   default_seconds: 900
   max_seconds: 3600
   required_approvals: 2
+# Guards on what the policy approves (and so may run with no human once
+# DEFENSE_AUTO_EXECUTE is on). A WAF false positive from a real user must not
+# lock that user out.
+auto_guard:
+  # An IP with this many successful (2xx/3xx) requests to our apps in the
+  # window is treated as a real user: a human decides.
+  known_user_min_hits: 20
+  known_user_window_days: 7
+  # Approved actions last at most this long.
+  auto_max_duration_seconds: 900
+  # A block becomes a rate limit when the source country is one of these, or
+  # unknown: home and mobile users there can share an address (carrier NAT).
+  rate_limit_countries: [TH]
 allowlist:
   actions: # the ONLY verbs the Defense executor accepts
     - temporary_ip_block

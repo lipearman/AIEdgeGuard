@@ -139,6 +139,55 @@ async def remove_throttle(ip: str, body: RemoveInput | None = None, p: identity.
     return {"decision_id": decision_id, "ip": target, "result": result, "decided_by": label}
 
 
+# ------------------------------------------------------- undo (revert)
+
+UNDO = {"temporary_ip_block": "remove_ip_block", "rate_limit": "remove_rate_limit"}
+
+
+@router.post("/api/v1/decisions/{decision_id}/revert")
+async def revert_decision(
+    decision_id: int, body: RemoveInput | None = None, p: identity.Principal = Depends(require_responder)
+) -> dict:
+    """Lift a block or rate limit that was executed (by the policy on its own
+    or by an approval) before it expires. Lifting is the safe direction, so
+    one responder may do it. The decision stays in the cooldown window, so
+    the same action is not repeated on this IP automatically right away."""
+    d = await db.get_decision(decision_id)
+    if not d:
+        raise HTTPException(404, "decision not found")
+    undo = UNDO.get(d["action"])
+    if not undo:
+        raise HTTPException(409, f"action {d['action']} cannot be reverted here")
+    label = identity.auth_label()
+    reason = body.reason if body else "operator reverted an executed action"
+    previous = str(d.get("result") or "")
+    claimed = await db.update_decision_status(
+        decision_id, "reverted", result=f"{previous} | reverted by {label}"[:2000], expected_status="executed"
+    )
+    if not claimed:
+        raise HTTPException(409, f"decision status is {d['status']}")
+    result = await defense.execute(undo, d["target"], 0, justification=f"revert decision #{decision_id}: {reason}")
+    if not result.get("ok"):
+        await db.update_decision_status(decision_id, "executed", result=previous, expected_status="reverted")
+        raise HTTPException(502, f"could not lift: {result.get('detail')}")
+    undo_id = await db.create_decision(
+        incident_alert_id=d.get("incident_alert_id") or "",
+        action=undo,
+        target=d["target"],
+        duration_seconds=0,
+        confidence=1.0,
+        severity="low",
+        policy_verdict="operator_action",
+        policy_reason=f"revert decision #{decision_id}: {reason} ({label})",
+        policy_checks=[],
+        status="executed",
+        proposed_by=label,
+    )
+    await db.set_decided_by(undo_id, label)
+    return {"decision_id": decision_id, "status": "reverted", "undo_decision_id": undo_id,
+            "result": result, "decided_by": label}
+
+
 # ------------------------------------------------------------ isolation
 
 
