@@ -235,7 +235,8 @@ function draw() {
   const cx = core.left + core.width / 2 - base.left;
   const cy = core.top + core.height / 2 - base.top;
   const outer = core.width / 2;
-  const inner = core.width * 0.36;
+  // Lines end under the dial's arc ring.
+  const inner = core.width * 0.42;
   const total = Math.max(data.total, 1);
   const width = (n) => (n ? 2 + 26 * Math.sqrt(n / total) : 0);
   state.width = width;
@@ -471,6 +472,7 @@ motionButton.addEventListener("click", () => {
   applyMotion();
   draw();
   applyFocus();
+  AlertHud.restart();
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.locked) { state.locked = false; setFocus(null); }
@@ -481,6 +483,8 @@ themeButton.addEventListener("click", () => {
   localStorage.setItem("af-theme", theme() === "dark" ? "light" : "dark");
   applyTheme();
   redraw();
+  AlertHud.restyle();
+  hudUpdate();
 });
 // Redraw whenever the stage changes size: the window, the fonts arriving, the layout.
 let resizeTimer;
@@ -534,6 +538,7 @@ function launch(kind, groups) {
 }
 
 function arrive(dot) {
+  if (dot.kind === "in") AlertHud.kick();
   const target = dot.kind === "in"
     ? document.querySelector(".af-core")
     : outcomeList.querySelector(`[data-outcome="${CSS.escape(dot.key)}"]`);
@@ -600,6 +605,7 @@ async function poll() {
     if (events.reset || !state.data) return;
     launch("in", events.arrived);
     launch("out", events.settled);
+    hudNote(events);
     if (events.arrived.length || events.settled.length) {
       refreshSoon();
       feedSoon();
@@ -610,6 +616,55 @@ async function poll() {
 }
 setInterval(poll, POLL_MS);
 poll();
+
+// The engine dial shows what the system is doing now, from the live events:
+// an outcome that just landed outranks AI work, which outranks new arrivals.
+// A state holds for at least 5 seconds unless a higher one comes in.
+const HUD_TEXT = {
+  watching: "เฝ้าระวัง · ไม่มีเหตุการณ์ใหม่",
+  incoming: "กำลังรับเหตุการณ์ใหม่",
+  analyzing: "AI กำลังวิเคราะห์",
+  degraded: "AI วิเคราะห์ไม่จบ",
+  contained: "ระบบเพิ่งบล็อกหรือหน่วงสำเร็จ",
+  needs_you: "มีคำขอใหม่รอคุณอนุมัติ",
+};
+const HUD_RANK = ["watching", "incoming", "analyzing", "degraded", "contained", "needs_you"];
+const AI_DONE = new Set(["no_action", "proposed_only", "policy_stopped"]);
+const hud = { recent: [], state: "watching", since: 0, el: document.getElementById("af-state") };
+
+function hudNote(events) {
+  const at = Date.now();
+  for (const g of events.arrived) hud.recent.push({ k: "in", n: g.n, at });
+  for (const g of events.settled) hud.recent.push({ k: g.outcome, n: g.n, at });
+  hudUpdate();
+}
+
+function hudUpdate() {
+  const now = Date.now();
+  hud.recent = hud.recent.filter((e) => now - e.at <= 60000);
+  const sum = (ms, test) => hud.recent.reduce((s, e) => s + (now - e.at <= ms && test(e.k) ? e.n : 0), 0);
+  const perMin = sum(60000, (k) => k === "in");
+  const queued = state.data?.outcomes.find((o) => o.key === "queued")?.count || 0;
+  let next = "watching";
+  if (sum(15000, (k) => k === "needs_you")) next = "needs_you";
+  else if (sum(15000, (k) => k === "contained")) next = "contained";
+  else if (sum(15000, (k) => k === "ai_skipped")) next = "degraded";
+  else if (sum(12000, (k) => AI_DONE.has(k)) || queued > 0) next = "analyzing";
+  else if (sum(10000, (k) => k === "in")) next = "incoming";
+  if (next !== hud.state && now - hud.since < 5000 && HUD_RANK.indexOf(next) < HUD_RANK.indexOf(hud.state)) next = hud.state;
+  if (next !== hud.state) { hud.state = next; hud.since = now; }
+  AlertHud.set(hud.state, Math.min(1, Math.log10(1 + perMin) / 2));
+  const meta = AlertHud.STATES[hud.state];
+  document.getElementById("af-engine").style.setProperty("--hud", theme() === "dark" ? meta.dark : meta.light);
+  let text = HUD_TEXT[hud.state];
+  if (hud.state === "analyzing" && queued) text += ` · คิว ${fmt(queued)}`;
+  else if (perMin && hud.state !== "watching") text += ` · ${fmt(perMin)}/นาที`;
+  if (hud.el.textContent !== text) hud.el.textContent = text;
+  hud.el.title = "ขั้นตอน: AI วิเคราะห์ → Policy → คนอนุมัติ";
+}
+AlertHud.init(document.getElementById("af-hud"), { motion: motionOn, dark: () => theme() === "dark" });
+setInterval(hudUpdate, 1000);
+hudUpdate();
 
 // Incoming alerts: the newest alerts, newest first, with what the system did
 // with each one so far. New rows flash in; the pause button freezes the list.
@@ -636,7 +691,7 @@ const feedList = document.getElementById("af-feed-list");
 const feedSub = document.getElementById("af-feed-sub");
 const feedLive = document.getElementById("af-live");
 const pauseButton = document.getElementById("af-pause");
-const feed = { severity: "all", paused: false, seen: new Set(), timer: null, busy: false };
+const feed = { severity: "all", waf: false, paused: false, seen: new Set(), timer: null, busy: false };
 
 function alertRow(item, fresh) {
   const li = el("li");
@@ -665,7 +720,23 @@ function alertRow(item, fresh) {
   status.style.setProperty("--tone", OUTCOMES[item.outcome]?.[2] || "#94a3b8");
   status.title = OUTCOMES[item.outcome]?.[0] || "";
   foot.append(el("span", "", name), el("code", "", item.alert_id), status);
-  row.append(top, title, foot);
+  row.append(top, title);
+  // A CrowdSec alert (a WAF block above all): who sent which request.
+  const req = item.request;
+  if (req || (item.source === "crowdsec" && item.source_ip)) {
+    const line = el("div", "af-alert-req");
+    if (req?.country) {
+      const cc = el("span", "cc", req.country);
+      cc.title = countryName(req.country);
+      line.append(cc);
+    }
+    if (item.source_ip) line.append(el("span", "ip", item.source_ip));
+    if (req?.method) line.append(el("span", "method", req.method));
+    if (req?.uri) line.append(el("span", "uri", req.uri));
+    line.title = [item.source_ip, req?.method, req?.host ? `${req.host}${req?.uri || ""}` : req?.uri].filter(Boolean).join(" ");
+    row.append(line);
+  }
+  row.append(foot);
   if (detail.dialog.open && detail.alertId === item.alert_id) row.setAttribute("aria-current", "true");
   li.append(row);
   return li;
@@ -716,21 +787,27 @@ async function loadFeed() {
       for (const key of group?.members || [f.key]) query.append("source", key);
     }
     if (f?.type === "outcome") query.set("outcome", f.key);
+    if (feed.waf) query.set("kind", "waf");
     const response = await fetch(new URL(`alert-flow/recent?${query}`, api), { signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     const first = feed.seen.size === 0;
     const rows = data.items.map((item) => alertRow(item, !first && !feed.seen.has(item.id)));
     feed.seen = new Set(data.items.map((item) => item.id));
-    if (!rows.length) rows.push(el("li", "af-feed-empty", feed.filter ? "ไม่มี alert ที่ตรงกับตัวกรองในช่วงนี้" : "ยังไม่มี alert ในช่วงนี้"));
+    if (!rows.length) {
+      const text = feed.waf
+        ? `WAF ไม่ได้บล็อก request ใดใน ${WINDOW_TEXT[state.window]} ลองเปลี่ยนช่วงเป็น 7 วัน หรือทั้งหมด`
+        : feed.filter ? "ไม่มี alert ที่ตรงกับตัวกรองในช่วงนี้" : "ยังไม่มี alert ในช่วงนี้";
+      rows.push(el("li", "af-feed-empty", text));
+    }
     feedList.replaceChildren(...rows);
     // Counts by severity come with the list, except for an outcome filter:
     // then the outcome's total comes from the flow itself.
     let shown = null;
     if (data.counts) shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
-    else if (feed.severity === "all") shown = filterCount();
+    else if (feed.severity === "all" && !feed.waf) shown = filterCount();
     const lead = shown === null ? `ล่าสุด ${fmt(data.items.length)} รายการ` : `${fmt(shown)} รายการ`;
-    feedSub.textContent = `${lead} ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
+    feedSub.textContent = `${feed.waf ? "WAF บล็อก " : ""}${lead} ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
     for (const button of document.querySelectorAll("[data-severity]")) {
       const key = button.dataset.severity;
       const n = data.counts && (key === "all" ? data.counts.all : data.counts[key]);
@@ -787,6 +864,209 @@ function section(title, ...children) {
   return box;
 }
 
+let regionNames = null;
+function countryName(code) {
+  try {
+    regionNames ||= new Intl.DisplayNames(["th"], { type: "region" });
+    return regionNames.of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+// The AI's reasoning and its remediation steps, in Thai or English (a tab,
+// remembered). New analyses carry both languages; for an older one the
+// missing parts are written once when it is opened (a logged-in person only,
+// since it spends an LLM call) and kept for everyone after.
+const LANGS = { th: "ไทย", en: "English" };
+function aiText(alertId, analysis) {
+  const box = el("div", "af-ai-text");
+  const tabs = el("div", "af-lang-tabs");
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "ภาษา");
+  const pane = el("div", "af-lang-pane");
+  pane.setAttribute("role", "tabpanel");
+  let lang = localStorage.getItem("af-lang") === "en" ? "en" : "th";
+  let status = "";
+  const buttons = Object.entries(LANGS).map(([key, label]) => {
+    const b = el("button", "", label);
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.addEventListener("click", () => { lang = key; localStorage.setItem("af-lang", key); paint(); });
+    return [key, b];
+  });
+  tabs.append(...buttons.map(([, b]) => b));
+  function paint() {
+    for (const [key, b] of buttons) b.setAttribute("aria-selected", String(key === lang));
+    const th = lang === "th";
+    const reasoning = th ? analysis.reasoning_th : analysis.reasoning;
+    const fix = (th ? analysis.remediation_th : analysis.remediation) || [];
+    pane.lang = lang;
+    pane.replaceChildren(
+      el("h4", "", th ? "เหตุผล" : "Reasoning"),
+      reasoning ? el("p", "", reasoning) : el("p", "af-muted", status || "—"),
+      el("h4", "", th ? "คำแนะนำในการแก้ไข" : "How to fix"),
+    );
+    if (fix.length) {
+      const ol = el("ol", "af-fix");
+      for (const step of fix) ol.append(el("li", "", step));
+      pane.append(ol);
+    } else {
+      pane.append(el("p", "af-muted", status || "—"));
+    }
+    pane.append(el("p", "af-fix-note", th
+      ? "คำแนะนำนี้ AI เขียนจากหลักฐานใน alert · ระบบไม่ได้ทำตามให้อัตโนมัติ ตรวจสอบก่อนลงมือ"
+      : "Written by the AI from the alert's evidence. Nothing here runs automatically; check before acting."));
+  }
+  box.append(tabs, pane);
+  const missing = !analysis.reasoning_th || !analysis.remediation?.length || !analysis.remediation_th?.length;
+  if (missing) {
+    status = "กำลังให้ AI เขียน…";
+    explain(alertId).then((got) => {
+      Object.assign(analysis, got);
+      status = "";
+    }).catch((error) => {
+      status = error.message;
+    }).finally(paint);
+  }
+  paint();
+  return box;
+}
+
+// Updates waiting to be installed (daily check on the server). Shown only to a
+// signed-in user; anyone else gets 401/403 and sees nothing.
+async function loadUpdates() {
+  const box = document.getElementById("af-updates");
+  const headers = { "X-EdgeGuard-Request": "1" };
+  const key = sessionStorage.getItem("opkey");
+  if (key && key !== "@session") headers["X-Operation-Key"] = key;
+  let data;
+  try {
+    const response = await fetch(new URL("alert-flow/updates", api), { headers, credentials: "same-origin" });
+    if (!response.ok) return;
+    data = await response.json();
+  } catch {
+    return;
+  }
+  // A new major line alone (Wazuh 5 while 4.x is still patched) is no reason to nag.
+  const waiting = data.items.filter((x) => x.state === "update");
+  if (!waiting.length && !data.stale) { box.hidden = true; return; }
+  box.replaceChildren();
+  const details = el("details");
+  const when = data.checked_at ? new Date(data.checked_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "–";
+  details.append(el("summary", "", waiting.length
+    ? `มีอัปเดตที่ควรติดตั้ง ${waiting.length} รายการ · ตรวจล่าสุด ${when}`
+    : `ตัวตรวจอัปเดตไม่ได้รันมาเกิน 3 วัน · ตรวจล่าสุด ${when}`));
+  const list = el("ul");
+  for (const x of data.items.filter((y) => y.state === "update" || y.state === "major")) {
+    const target = x.state === "major" ? `มีรุ่นหลักใหม่ ${x.major} (ยังไม่จำเป็นต้องย้าย)` : x.latest ? `${x.current} → ${x.latest}` : x.current;
+    list.append(el("li", x.state, `${x.name}: ${target}${x.note ? ` · ${x.note}` : ""}`));
+  }
+  details.append(list, el("p", "af-muted", "ระบบตรวจทุกวันแต่ไม่ติดตั้งเอง ผู้ดูแลเลือกเวลาอัปเดตเอง"));
+  box.append(details);
+  box.hidden = false;
+}
+loadUpdates();
+
+async function explain(alertId) {
+  const headers = { "X-EdgeGuard-Request": "1" };
+  const key = sessionStorage.getItem("opkey");
+  if (key && key !== "@session") headers["X-Operation-Key"] = key;
+  let response;
+  try {
+    response = await fetch(new URL(`alert-flow/incident/${encodeURIComponent(alertId)}/explain`, api), {
+      method: "POST", headers, credentials: "same-origin", signal: AbortSignal.timeout(120000),
+    });
+  } catch {
+    throw new Error("AI เขียนไม่สำเร็จ (เชื่อมต่อไม่ได้หรือใช้เวลานานเกินไป)");
+  }
+  if (response.status === 401 || response.status === 403) throw new Error("ยังไม่มี · เข้าสู่ระบบที่ Dashboard ก่อน แล้วเปิดรายการนี้อีกครั้งเพื่อให้ AI เขียน");
+  if (response.status === 429) throw new Error("ยังไม่มี · โควตา LLM ของวันนี้หมดแล้ว");
+  if (!response.ok) throw new Error(`AI เขียนไม่สำเร็จ (HTTP ${response.status}) · ลองเปิดใหม่ภายหลัง`);
+  const data = await response.json();
+  return { reasoning_th: data.reasoning_th, remediation: data.remediation, remediation_th: data.remediation_th };
+}
+
+// Everything the same IP sent through the gateway around the alert (Traefik's
+// access log): what it tried, and whether anything answered with content.
+function trafficSection(data) {
+  const t = data.traffic;
+  const items = t.items;
+  const time = (iso) => new Date(iso).toLocaleTimeString("th-TH", { hour12: false });
+  const day = (iso) => new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+  const first = items[0].at, last = items[items.length - 1].at;
+  const span = day(first) === day(last) ? `${day(first)} ${time(first)}–${time(last)}` : `${day(first)} ${time(first)} – ${day(last)} ${time(last)}`;
+  const codes = Object.entries(t.statuses).map(([code, n]) => `${code} × ${fmt(n)}`).join(" · ");
+  const served = items.filter((r) => r.status >= 200 && r.status < 300).length;
+  const summary = el("p", "af-traffic-sum",
+    `${fmt(t.total)} request · ${span} · ${fmt(t.paths)} path ไม่ซ้ำ · สถานะ ${codes}`);
+  const parts = [summary];
+  parts.push(el("p", served ? "af-traffic-warn" : "af-muted af-traffic-note", served
+    ? `มี ${fmt(served)} request ที่ได้ 2xx (มีเนื้อหาตอบกลับ) · ควรตรวจว่า path นั้นเปิดเผยอะไรหรือไม่`
+    : "ไม่มี request ไหนได้เนื้อหาตอบกลับ (ไม่มีสถานะ 2xx)"));
+  const wrap = el("div", "af-traffic-wrap");
+  const table = el("table", "af-traffic");
+  const head = el("tr");
+  for (const h of ["เวลา", "Method", "Path", "สถานะ", "แอป"]) head.append(el("th", "", h));
+  table.append(el("thead"), el("tbody"));
+  table.tHead.append(head);
+  for (const r of items) {
+    const tr = el("tr");
+    if (r.status >= 200 && r.status < 300) tr.className = "ok";
+    else if (r.status === 403) tr.className = "blocked";
+    const at = el("td", "", time(r.at));
+    at.title = new Date(r.at).toLocaleString("th-TH");
+    const path = el("td", "path", r.path);
+    path.title = `${r.host}${r.path}`;
+    tr.append(at, el("td", "", r.method), path, el("td", "code", String(r.status || "–")), el("td", "app", r.router || "–"));
+    table.tBodies[0].append(tr);
+  }
+  wrap.append(table);
+  parts.push(wrap);
+  if (t.total > items.length) parts.push(el("p", "af-muted af-traffic-note", `แสดง ${fmt(items.length)} รายการแรกจาก ${fmt(t.total)}`));
+  parts.push(el("p", "af-muted af-traffic-note", `จาก log ของ Traefik ช่วง ±${t.span_hours} ชม. รอบเวลาที่เกิด alert · log เก่าถูกลบตามรอบ alert เก่าอาจไม่มีข้อมูลส่วนนี้`));
+  return section(`Request จาก IP นี้ (${fmt(t.total)})`, ...parts);
+}
+
+// CVEs named in the alert, with what is known here: CISA's known-exploited
+// list and EPSS. CVSS is not kept locally, so each id links to NVD.
+function cveSection(data) {
+  const list = el("ul", "af-cves");
+  for (const c of data.cves) {
+    const li = el("li");
+    const head = el("div", "af-cve-head");
+    const link = el("a", "af-cve-id", c.cve);
+    link.href = `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.cve)}`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = "ดูคะแนน CVSS และรายละเอียดที่ NVD";
+    head.append(link);
+    let level, tone;
+    if (c.known_exploited) { level = c.ransomware ? "วิกฤต · ใช้ในแรนซัมแวร์" : "สูง · ถูกโจมตีจริงแล้ว"; tone = "#ef4444"; }
+    else if (typeof c.epss === "number" && c.epss >= 0.1) { level = "สูง · มีโอกาสถูกโจมตี"; tone = "#f97316"; }
+    else if (typeof c.epss === "number") { level = "ต่ำ · โอกาสถูกโจมตีน้อย"; tone = "#64748b"; }
+    else { level = "ยังไม่มีข้อมูลในเครื่อง"; tone = "#64748b"; }
+    const badge = el("span", "af-cve-level", level);
+    badge.style.setProperty("--tone", tone);
+    head.append(badge);
+    li.append(head);
+    const rows = [];
+    if (c.known_exploited) {
+      rows.push(["CISA KEV", [c.vendor, c.product].filter(Boolean).join(" ") + (c.title ? ` — ${c.title}` : "")]);
+      if (c.kev_added) rows.push(["เข้ารายการเมื่อ", new Date(c.kev_added).toLocaleDateString("th-TH")]);
+      if (c.required_action) rows.push(["สิ่งที่ควรทำ", c.required_action]);
+    }
+    if (typeof c.epss === "number") {
+      rows.push(["EPSS", `${(Math.floor(c.epss * 10000) / 100).toFixed(2)}% โอกาสถูกโจมตีใน 30 วัน · สูงกว่า ${(Math.floor(c.epss_percentile * 1000) / 10).toFixed(1)}% ของ CVE ทั้งหมด`]);
+    }
+    if (rows.length) li.append(facts(rows));
+    list.append(li);
+  }
+  const note = el("p", "af-muted af-cve-note",
+    "ระดับนี้มาจากรายการ CVE ที่ถูกโจมตีจริงของ CISA และคะแนน EPSS ที่เก็บไว้ในเครื่อง ไม่ใช่ CVSS · การพบ CVE ใน log หมายถึงมีคนลองโจมตีช่องโหว่นี้ ไม่ได้แปลว่าระบบเรามีช่องโหว่นั้น");
+  return section(`CVE ที่เกี่ยวข้อง (${data.cves.length})`, list, note);
+}
+
 function renderDetail(data) {
   const parts = [];
   const outcome = OUTCOMES[data.outcome];
@@ -800,10 +1080,32 @@ function renderDetail(data) {
     ["Alert ID", data.alert_id, true],
     ["แหล่ง", `${SOURCES[data.source]?.[0] || data.source} · ${data.kind}`],
     ["ระดับ", SEVERITY[data.severity]?.[0] || data.severity],
-    ["IP ต้นทาง", data.source_ip, true],
+    ["IP ต้นทาง", data.request ? "" : data.source_ip, true],
     ["เข้าคิว AI", data.queued_at ? when(data.queued_at) : ""],
     ["วิเคราะห์เมื่อ", data.analyzed_at ? when(data.analyzed_at) : ""],
   ]));
+
+  const req = data.request;
+  if (req) {
+    const url = el("p", "af-req-url");
+    if (req.method) url.append(el("span", "method", req.method));
+    url.append(el("code", "", `${req.host || ""}${req.uri || ""}`));
+    parts.push(section(data.kind === "waf" ? "Request ที่ WAF บล็อก" : "Request ที่ทำให้เกิด alert", url, facts([
+      ["IP ต้นทาง", data.source_ip, true],
+      ["ประเทศ", req.country ? `${countryName(req.country)} (${req.country})` : ""],
+      ["ผู้ให้บริการ", req.provider],
+      ["อุปกรณ์", req.device ? `${req.device} (ตาม User-Agent ซึ่งผู้ส่งตั้งเองได้)` : ""],
+      ["Host", req.host, true],
+      ["กฎที่จับได้", req.rule, true],
+      ["ข้อความกฎ", req.message],
+      ["ส่วนที่จับได้", req.zone, true],
+      ["ข้อมูลที่ตรงกฎ", req.data, true],
+      ["User-Agent", req.user_agent, true],
+    ])));
+  }
+
+  if (data.cves?.length) parts.push(cveSection(data));
+  if (data.traffic?.total) parts.push(trafficSection(data));
 
   const analysis = data.analysis;
   if (analysis) {
@@ -823,7 +1125,7 @@ function renderDetail(data) {
       ["ให้คนตรวจ", analysis.needs_human_review ? "ใช่" : ""],
       ["ที่มาของผล", how + copied],
     ])];
-    if (analysis.reasoning) children.push(el("p", "af-reasoning", analysis.reasoning));
+    if (analysis.reasoning) children.push(aiText(data.alert_id, analysis));
     parts.push(section("ผลวิเคราะห์ของ AI", ...children));
   } else {
     parts.push(section("ผลวิเคราะห์ของ AI", el("p", "af-muted", data.queued_at ? "อยู่ในคิว รอ AI วิเคราะห์" : "ยังไม่ได้ส่งให้ AI")));
@@ -906,6 +1208,13 @@ for (const button of document.querySelectorAll("[data-severity]")) {
     loadFeed();
   });
 }
+const wafButton = document.getElementById("af-waf");
+wafButton.addEventListener("click", () => {
+  feed.waf = !feed.waf;
+  wafButton.setAttribute("aria-pressed", String(feed.waf));
+  feed.seen = new Set();
+  loadFeed();
+});
 pauseButton.addEventListener("click", () => {
   feed.paused = !feed.paused;
   pauseButton.setAttribute("aria-pressed", String(feed.paused));

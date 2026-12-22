@@ -6,9 +6,10 @@
     <meta name="theme-color" content="#0e131b" />
     <title>Alert Flow — AIEdgeGuard</title>
     <link rel="stylesheet" href="static/fonts/mission-fonts.css" />
-    <script src="static/alert-flow-theme.js?v=12"></script>
-    <link rel="stylesheet" href="static/alert-flow.css?v=12" />
-    <script src="static/alert-flow.js?v=12" defer></script>
+    <script src="static/alert-flow-theme.js?v=20"></script>
+    <link rel="stylesheet" href="static/alert-flow.css?v=20" />
+    <script src="static/alert-flow-hud.js?v=20" defer></script>
+    <script src="static/alert-flow.js?v=20" defer></script>
   </head>
   <body>
     <header class="af-header">
@@ -22,6 +23,8 @@
         <a href="mission">Mission Control</a>
       </nav>
     </header>
+
+    <div class="af-updates" id="af-updates" hidden></div>
 
     <div class="af-layout">
     <main class="af-card">
@@ -47,16 +50,9 @@
         <div class="af-engine" id="af-engine">
           <div class="af-total"><strong id="af-total">–</strong><span>เหตุการณ์เข้า</span></div>
           <div class="af-core" aria-hidden="true">
-            <svg class="af-rings" viewBox="0 0 200 200">
-              <circle class="ring ring-outer" cx="100" cy="100" r="95"/>
-              <circle class="ring ring-mid" cx="100" cy="100" r="80"/>
-              <circle class="scan" cx="100" cy="100" r="80"/>
-              <circle class="ring ring-inner" cx="100" cy="100" r="64"/>
-            </svg>
-            <span class="af-glow"></span>
-            <svg class="af-shield" viewBox="0 0 32 36"><path d="M16 2c4 3 9 5 13 5v9c0 8-5 13-13 18C8 29 3 24 3 16V7c4 0 9-2 13-5Z"/><path d="m10 16 4 4 8-8"/></svg>
+            <canvas class="af-hud" id="af-hud"></canvas>
           </div>
-          <small>AI วิเคราะห์ → Policy → คนอนุมัติ</small>
+          <small class="af-state" id="af-state" role="status">AI วิเคราะห์ → Policy → คนอนุมัติ</small>
         </div>
         <ol class="af-outcomes" id="af-outcomes" aria-label="ผลลัพธ์"></ol>
       </div>
@@ -77,12 +73,15 @@
         <span id="af-filter-text"></span>
         <button type="button" id="af-filter-clear" aria-label="ล้างตัวกรอง" title="ล้างตัวกรอง">✕</button>
       </div>
+      <div class="af-feed-tools">
       <div class="af-segment af-sev" role="group" aria-label="ระดับความรุนแรง">
         <button type="button" data-severity="all" aria-pressed="true">ทั้งหมด</button>
         <button type="button" data-severity="critical" aria-pressed="false">Crit</button>
         <button type="button" data-severity="high" aria-pressed="false">High</button>
         <button type="button" data-severity="medium" aria-pressed="false">Med</button>
         <button type="button" data-severity="low" aria-pressed="false">Low</button>
+      </div>
+        <button type="button" class="af-waf" id="af-waf" aria-pressed="false" title="แสดงเฉพาะ request ที่ WAF บล็อก พร้อม IP และ URL">WAF</button>
       </div>
       <ol class="af-feed-list" id="af-feed-list" aria-live="polite"></ol>
     </aside>

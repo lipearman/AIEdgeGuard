@@ -4,7 +4,7 @@
 # tailscale0 (relay traffic to llm-server) and the uplink that holds the default route
 # (wired or Wi-Fi). Re-run after moving networks: the IPv6 prefix in HOME_NET changes.
 set -euo pipefail
-IMG=jasonish/suricata:7.0
+IMG=jasonish/suricata:8.0  # 7.0 had its last release in July 2026; on 8.0 since 2026-12-22
 NAME=aiedge-suricata
 R=~/aiedge-sensors/suricata
 mkdir -p "$R/etc" "$R/log"

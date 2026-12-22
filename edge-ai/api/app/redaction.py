@@ -137,3 +137,24 @@ def _field(name, value, depth):
     if name == "agent" and isinstance(value, dict):
         return {k: v if k == "id" else "[identity]" for k, v in value.items()}
     return redact(value, depth + 1)
+
+
+def restore_internal_ips(original: str, translated: str) -> str:
+    """Put back the internal addresses that redaction hid from the LLM.
+
+    A translation of redacted text says "[internal-ip]" where the original
+    named one of our own hosts. When the counts match, fill them back in, in
+    order; otherwise leave the placeholder rather than guess.
+    """
+    hidden = [
+        m.group(0)
+        for pattern in (_IPV4, _IPV6)
+        for m in pattern.finditer(original or "")
+        if _ip(m) == "[internal-ip]"
+    ]
+    hidden.sort(key=lambda ip: (original or "").find(ip))
+    if not hidden or translated.count("[internal-ip]") != len(hidden):
+        return translated
+    for ip in hidden:
+        translated = translated.replace("[internal-ip]", ip, 1)
+    return translated
