@@ -83,6 +83,11 @@ class Recent(unittest.TestCase):
         self.assertIn("kind, severity, reason", alert_flow.RECENT_SQL)
         self.assertNotIn("source_ip", alert_flow.RECENT_SQL)
 
+    def test_detail_uses_the_same_outcome_rules_and_reads_one_alert(self):
+        self.assertIn(alert_flow.OUTCOME_SQL, alert_flow.DETAIL_OUTCOME_SQL)
+        self.assertIn("alert_id = %(alert_id)s", alert_flow.DETAIL_OUTCOME_SQL)
+        self.assertIn("incident_alert_id = %(alert_id)s", alert_flow.DETAIL_DECISIONS_SQL)
+
 
 if __name__ == "__main__":
     unittest.main()

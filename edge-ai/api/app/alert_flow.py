@@ -7,7 +7,7 @@ the response request linked to it (if any), otherwise from the AI analysis state
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from app.integrations import db
 
@@ -288,3 +288,42 @@ async def alert_flow_recent(response: Response, window: Window = "24h", severity
             await cur.execute(SEVERITY_SQL, {"start": start})
             severity_rows = await cur.fetchall()
     return shape_recent(rows, severity_rows, window, now)
+
+
+DETAIL_SQL = """
+SELECT alert_id, created_at, source, kind, severity, reason, source_ip,
+       event, analysis, analyzed_at, queued_at
+  FROM incidents WHERE alert_id = %(alert_id)s
+"""
+DETAIL_DECISIONS_SQL = """
+SELECT id, created_at, action, target, duration_seconds, confidence, severity,
+       policy_verdict, policy_reason, status, decided_by, executed_at, result
+  FROM decisions WHERE incident_alert_id = %(alert_id)s
+ ORDER BY id DESC LIMIT 20
+"""
+DETAIL_OUTCOME_SQL = _FLOW_TEMPLATE.format(
+    inc_where="alert_id = %(alert_id)s", columns=OUTCOME_SQL + " AS outcome", tail=""
+)
+
+
+@router.get("/incident/{alert_id}")
+async def alert_flow_incident(response: Response, alert_id: str = Path(max_length=128)):
+    """One alert for the detail view: evidence, the AI's analysis, the
+    requests made for it and where it ended up."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    params = {"alert_id": alert_id}
+    async with await db._connect() as conn:
+        await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        async with conn.cursor() as cur:
+            await cur.execute(DETAIL_SQL, params)
+            row = await cur.fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="incident not found")
+            incident = dict(zip([c.name for c in cur.description], row))
+            await cur.execute(DETAIL_DECISIONS_SQL, params)
+            names = [c.name for c in cur.description]
+            decisions = [dict(zip(names, r)) for r in await cur.fetchall()]
+            await cur.execute(DETAIL_OUTCOME_SQL, params)
+            outcome = (await cur.fetchone())[0]
+    return {**incident, "outcome": outcome, "decisions": decisions}

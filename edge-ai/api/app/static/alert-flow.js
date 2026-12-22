@@ -637,7 +637,12 @@ const pauseButton = document.getElementById("af-pause");
 const feed = { severity: "all", paused: false, seen: new Set(), timer: null, busy: false };
 
 function alertRow(item, fresh) {
-  const li = el("li", "af-alert" + (fresh ? " is-new" : ""));
+  const li = el("li");
+  const row = el("button", "af-alert" + (fresh ? " is-new" : ""));
+  row.type = "button";
+  row.dataset.alert = item.alert_id;
+  row.setAttribute("aria-haspopup", "dialog");
+  row.addEventListener("click", () => openDetail(item, row));
   const [, , srcColor, initials] = sourceMeta(item.source, {});
   const [sevLabel, sevColor] = SEVERITY[item.severity] || SEVERITY.low;
   const top = el("div", "af-alert-top");
@@ -658,7 +663,9 @@ function alertRow(item, fresh) {
   status.style.setProperty("--tone", OUTCOMES[item.outcome]?.[2] || "#94a3b8");
   status.title = OUTCOMES[item.outcome]?.[0] || "";
   foot.append(el("span", "", name), el("code", "", item.alert_id), status);
-  li.append(top, title, foot);
+  row.append(top, title, foot);
+  if (detail.dialog.open && detail.alertId === item.alert_id) row.setAttribute("aria-current", "true");
+  li.append(row);
   return li;
 }
 
@@ -688,6 +695,151 @@ async function loadFeed() {
     feed.busy = false;
   }
 }
+
+// Detail view: click an alert to see its evidence, the AI's analysis, the
+// requests made for it and where it ended up.
+const EXECUTION = {
+  model: "AI วิเคราะห์เอง",
+  copied_from_representative: "ใช้ผลจากเหตุการณ์ตัวแทนที่รูปแบบเดียวกัน",
+  skipped_daily_limit: "ข้าม: ติดโควตา AI รายวัน",
+  timeout: "ข้าม: AI ตอบไม่ทันเวลา",
+  invalid_answer: "ข้าม: AI ตอบผิดรูปแบบ",
+  lost_from_queue: "ข้าม: หลุดจากคิวนานเกินไป",
+};
+const DECISION_STATUS = {
+  pending_approval: "รออนุมัติ",
+  awaiting_second_approval: "รอผู้อนุมัติคนที่สอง",
+  executing: "กำลังดำเนินการ",
+  executed: "ดำเนินการแล้ว",
+  failed: "ล้มเหลว",
+  execution_unknown: "ไม่รู้ผล",
+  rejected: "ไม่อนุมัติ",
+  expired: "หมดอายุ",
+};
+const detail = {
+  dialog: document.getElementById("af-detail"),
+  body: document.getElementById("af-detail-body"),
+  alertId: null,
+};
+
+function when(iso) {
+  return iso ? new Date(iso).toLocaleString("th-TH", { hour12: false }) : "–";
+}
+function facts(rows) {
+  const dl = el("dl", "af-facts");
+  for (const [label, value, mono] of rows) {
+    if (value === undefined || value === null || value === "") continue;
+    dl.append(el("dt", "", label), el("dd", mono ? "mono" : "", String(value)));
+  }
+  return dl;
+}
+function section(title, ...children) {
+  const box = el("section", "af-detail-section");
+  box.append(el("h3", "", title), ...children);
+  return box;
+}
+
+function renderDetail(data) {
+  const parts = [];
+  const outcome = OUTCOMES[data.outcome];
+  const status = el("div", "af-detail-outcome");
+  status.style.setProperty("--tone", outcome?.[2] || "#94a3b8");
+  const explain = { needs_you: "มีคำขอดำเนินการรอคนอนุมัติ", queued: "อยู่ในคิว รอ AI วิเคราะห์" };
+  status.append(el("strong", "", outcome?.[0] || data.outcome), el("span", "", explain[data.outcome] || outcome?.[1] || ""));
+  parts.push(status);
+  parts.push(facts([
+    ["เวลา", when(data.created_at)],
+    ["Alert ID", data.alert_id, true],
+    ["แหล่ง", `${SOURCES[data.source]?.[0] || data.source} · ${data.kind}`],
+    ["ระดับ", SEVERITY[data.severity]?.[0] || data.severity],
+    ["IP ต้นทาง", data.source_ip, true],
+    ["เข้าคิว AI", data.queued_at ? when(data.queued_at) : ""],
+    ["วิเคราะห์เมื่อ", data.analyzed_at ? when(data.analyzed_at) : ""],
+  ]));
+
+  const analysis = data.analysis;
+  if (analysis) {
+    const action = analysis.recommended_action || {};
+    const prov = analysis.execution_provenance || {};
+    const how = EXECUTION[prov.execution] || prov.execution || "";
+    const copied = prov.execution === "copied_from_representative" && prov.representative_incident_id
+      ? ` (#${prov.representative_incident_id})` : "";
+    const actionText = !action.action_type || action.action_type === "none"
+      ? "ไม่ต้องตอบโต้"
+      : [action.action_type, action.target, action.duration_seconds ? `${fmt(action.duration_seconds)} วินาที` : ""].filter(Boolean).join(" · ");
+    const children = [facts([
+      ["ประเภทการโจมตี", analysis.attack_type],
+      ["AI ให้ระดับ", analysis.severity],
+      ["ความมั่นใจ", typeof analysis.confidence === "number" ? `${Math.round(analysis.confidence * 100)}%` : ""],
+      ["ข้อเสนอ", actionText],
+      ["ให้คนตรวจ", analysis.needs_human_review ? "ใช่" : ""],
+      ["ที่มาของผล", how + copied],
+    ])];
+    if (analysis.reasoning) children.push(el("p", "af-reasoning", analysis.reasoning));
+    parts.push(section("ผลวิเคราะห์ของ AI", ...children));
+  } else {
+    parts.push(section("ผลวิเคราะห์ของ AI", el("p", "af-muted", data.queued_at ? "อยู่ในคิว รอ AI วิเคราะห์" : "ยังไม่ได้ส่งให้ AI")));
+  }
+
+  if (data.decisions.length) {
+    const list = el("ol", "af-decisions");
+    for (const d of data.decisions) {
+      const li = el("li");
+      const head = el("div", "af-decision-head");
+      head.append(
+        el("strong", "", [d.action, d.target].filter(Boolean).join(" · ")),
+        el("span", "status", DECISION_STATUS[d.status] || d.status),
+      );
+      li.append(head, facts([
+        ["สร้างเมื่อ", when(d.created_at)],
+        ["Policy", [d.policy_verdict, d.policy_reason].filter(Boolean).join(" — ")],
+        ["ระยะเวลา", d.duration_seconds ? `${fmt(d.duration_seconds)} วินาที` : ""],
+        ["ตัดสินโดย", d.decided_by],
+        ["ดำเนินการเมื่อ", d.executed_at ? when(d.executed_at) : ""],
+        ["ผล", d.result],
+      ]));
+      list.append(li);
+    }
+    parts.push(section(`คำขอดำเนินการ (${data.decisions.length})`, list));
+  }
+
+  const raw = el("details", "af-raw");
+  raw.append(el("summary", "", "หลักฐานดิบ (JSON)"), el("pre", "", JSON.stringify(data.event, null, 2)));
+  parts.push(raw);
+  detail.body.replaceChildren(...parts);
+}
+
+async function openDetail(item, row) {
+  detail.alertId = item.alert_id;
+  for (const r of feedList.querySelectorAll("[aria-current]")) r.removeAttribute("aria-current");
+  row.setAttribute("aria-current", "true");
+  const [, , srcColor, initials] = sourceMeta(item.source, {});
+  const badge = document.getElementById("af-detail-src");
+  badge.textContent = initials;
+  badge.style.background = srcColor;
+  const sev = document.getElementById("af-detail-sev");
+  sev.textContent = SEVERITY[item.severity]?.[0] || item.severity;
+  sev.style.setProperty("--sev", SEVERITY[item.severity]?.[1] || "#94a3b8");
+  document.getElementById("af-detail-title").textContent = item.title;
+  detail.body.replaceChildren(el("p", "af-muted", "กำลังโหลด…"));
+  if (!detail.dialog.open) detail.dialog.showModal();
+  try {
+    const response = await fetch(new URL(`alert-flow/incident/${encodeURIComponent(item.alert_id)}`, api), { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (detail.alertId === item.alert_id) renderDetail(data);
+  } catch (error) {
+    if (detail.alertId === item.alert_id) detail.body.replaceChildren(el("p", "af-error", `โหลดรายละเอียดไม่ได้ (${error.message})`));
+  }
+}
+document.getElementById("af-detail-close").addEventListener("click", () => detail.dialog.close());
+// A click on the backdrop closes it, like Esc.
+detail.dialog.addEventListener("click", (event) => { if (event.target === detail.dialog) detail.dialog.close(); });
+detail.dialog.addEventListener("close", () => {
+  for (const r of feedList.querySelectorAll("[aria-current]")) r.removeAttribute("aria-current");
+  feedList.querySelector(`[data-alert="${CSS.escape(detail.alertId || "")}"]`)?.focus();
+  detail.alertId = null;
+});
 
 // Shortly after a poll brings new events, fetch the list again.
 function feedSoon() {
