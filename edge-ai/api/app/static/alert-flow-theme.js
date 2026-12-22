@@ -1,8 +1,7 @@
-// Runs before the page paints, so a dark choice never flashes light first.
+// Runs before the page paints. Dark unless this browser chose light.
 try {
   const chosen = localStorage.getItem("af-theme");
-  const dark = chosen ? chosen === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.theme = chosen === "light" ? "light" : "dark";
 } catch {
-  document.documentElement.dataset.theme = "light";
+  document.documentElement.dataset.theme = "dark";
 }
