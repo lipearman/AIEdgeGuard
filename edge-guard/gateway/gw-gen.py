@@ -659,6 +659,24 @@ for _p in DEAD_PORTS:
 eps.pop("tcp2322", None)
 print(f"relay retired: {_dropped} routers dropped, service llm-relay and tcp2322 removed")
 
+# ---- Fallback on the public Funnel entrypoints (2026-12-22) -----------------
+# A path no app claims got Traefik's own 404 without any middleware, so an IP
+# that CrowdSec had already banned could go on probing (/.env, /.git/config ...)
+# and only got 403 once it hit a real app. Send those paths through the same
+# protections. No AppSec: there is no app behind them, and WAF alerts on junk
+# paths would only cost LLM calls; CrowdSec's log scenarios still see them.
+# The API answers 404 for the one fixed path, so no endpoint is reachable here.
+m["fallback-not-found"] = {"replacePath": {"path": "/__edgeguard_not_found__"}}
+for _ep in ("funnelroot443", "funnelroot10000"):
+    r[f"public-fallback-{_ep.removeprefix('funnelroot')}"] = {
+        "entryPoints": [_ep],
+        "rule": "PathPrefix(`/`)",
+        "priority": 1,
+        "middlewares": ["gw-ratelimit-xff", "crowdsec-no-appsec", "edge-throttle",
+                        "public-clear-private-auth", "fallback-not-found"],
+        "service": "restored-edgeguard",
+    }
+
 dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
 open(f"{out_dir}/traefik.yaml.new", "w", encoding="utf-8").write(dump(st))
 open(f"{out_dir}/routes.yaml.new", "w", encoding="utf-8").write(dump(cfg))
