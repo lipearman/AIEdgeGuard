@@ -62,5 +62,27 @@ class Events(unittest.TestCase):
         self.assertIn("d.executed_at > %(t0)s", alert_flow.SETTLED_SQL)
 
 
+class Recent(unittest.TestCase):
+    def test_recent_lists_alerts_with_their_outcome_and_no_address(self):
+        now = datetime(2026, 12, 22, tzinfo=UTC)
+        rows = [
+            (9, "suricata-a", now, "suricata", "network_ids", "medium", "ET SCAN SSH", "no_action"),
+            (8, "falco-b", now, "falco", "runtime", "weird", "", "queued"),
+        ]
+        out = alert_flow.shape_recent(rows, [("medium", 5), ("high", 2), ("weird", 1)], "24h", now)
+        self.assertEqual(out["counts"], {"all": 8, "critical": 0, "high": 2, "medium": 5, "low": 1})
+        self.assertEqual([i["id"] for i in out["items"]], [9, 8])
+        self.assertEqual(out["items"][0]["outcome"], "no_action")
+        self.assertEqual(out["items"][1]["severity"], "low")
+        self.assertEqual(out["items"][1]["title"], "runtime")
+        self.assertNotIn("source_ip", repr(out))
+
+    def test_recent_uses_the_same_outcome_rules_as_the_totals(self):
+        self.assertIn(alert_flow.OUTCOME_SQL, alert_flow.RECENT_SQL)
+        self.assertIn(alert_flow.OUTCOME_SQL, alert_flow.FLOW_SQL)
+        self.assertIn("kind, severity, reason", alert_flow.RECENT_SQL)
+        self.assertNotIn("source_ip", alert_flow.RECENT_SQL)
+
+
 if __name__ == "__main__":
     unittest.main()

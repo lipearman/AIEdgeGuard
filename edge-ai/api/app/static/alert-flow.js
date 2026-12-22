@@ -459,6 +459,8 @@ for (const button of document.querySelectorAll("[data-window]")) {
     url.searchParams.set("window", state.window);
     history.replaceState(null, "", url);
     load();
+    feed.seen = new Set();
+    loadFeed();
   });
 }
 applyMotion();
@@ -596,10 +598,119 @@ async function poll() {
     if (events.reset || !state.data) return;
     launch("in", events.arrived);
     launch("out", events.settled);
-    if (events.arrived.length || events.settled.length) refreshSoon();
+    if (events.arrived.length || events.settled.length) {
+      refreshSoon();
+      feedSoon();
+    }
   } catch {
     // Keep the cursor; the next poll asks again.
   }
 }
 setInterval(poll, POLL_MS);
 poll();
+
+// Incoming alerts: the newest alerts, newest first, with what the system did
+// with each one so far. New rows flash in; the pause button freezes the list.
+const SEVERITY = {
+  critical: ["Crit", "#dc2626"],
+  high: ["High", "#ea580c"],
+  medium: ["Medium", "#a16207"],
+  low: ["Low", "#2563eb"],
+};
+const STATUS = {
+  contained: "บล็อกแล้ว",
+  needs_you: "รออนุมัติ",
+  declined: "คนปฏิเสธ",
+  action_failed: "ทำไม่สำเร็จ",
+  expired: "หมดอายุ",
+  policy_stopped: "Policy ไม่ให้ทำ",
+  no_action: "ไม่ต้องทำอะไร",
+  proposed_only: "เสนอ ไม่มีคำขอ",
+  ai_skipped: "AI ไม่จบ",
+  queued: "รอ AI",
+  not_picked: "ไม่ได้เข้าคิว",
+};
+const feedList = document.getElementById("af-feed-list");
+const feedSub = document.getElementById("af-feed-sub");
+const feedLive = document.getElementById("af-live");
+const pauseButton = document.getElementById("af-pause");
+const feed = { severity: "all", paused: false, seen: new Set(), timer: null, busy: false };
+
+function alertRow(item, fresh) {
+  const li = el("li", "af-alert" + (fresh ? " is-new" : ""));
+  const [, , srcColor, initials] = sourceMeta(item.source, {});
+  const [sevLabel, sevColor] = SEVERITY[item.severity] || SEVERITY.low;
+  const top = el("div", "af-alert-top");
+  const src = el("span", "src", initials);
+  src.style.background = srcColor;
+  src.title = item.source;
+  const sev = el("span", "sev", sevLabel);
+  sev.style.setProperty("--sev", sevColor);
+  const time = el("time", "", new Date(item.at).toLocaleTimeString("th-TH", { hour12: false }));
+  time.dateTime = item.at;
+  time.title = new Date(item.at).toLocaleString("th-TH");
+  top.append(src, sev, time);
+  const title = el("div", "af-alert-title", item.title);
+  title.title = item.title;
+  const foot = el("div", "af-alert-foot");
+  const name = SOURCES[item.source]?.[0] || item.source;
+  const status = el("span", "status", STATUS[item.outcome] || item.outcome);
+  status.style.setProperty("--tone", OUTCOMES[item.outcome]?.[2] || "#94a3b8");
+  status.title = OUTCOMES[item.outcome]?.[0] || "";
+  foot.append(el("span", "", name), el("code", "", item.alert_id), status);
+  li.append(top, title, foot);
+  return li;
+}
+
+async function loadFeed() {
+  if (feed.paused || feed.busy || document.hidden) return;
+  feed.busy = true;
+  try {
+    const query = new URLSearchParams({ window: state.window, severity: feed.severity });
+    const response = await fetch(new URL(`alert-flow/recent?${query}`, api), { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const first = feed.seen.size === 0;
+    const rows = data.items.map((item) => alertRow(item, !first && !feed.seen.has(item.id)));
+    feed.seen = new Set(data.items.map((item) => item.id));
+    if (!rows.length) rows.push(el("li", "af-feed-empty", "ยังไม่มี alert ในช่วงนี้"));
+    feedList.replaceChildren(...rows);
+    const shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
+    feedSub.textContent = `${fmt(shown)} รายการ ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
+    for (const button of document.querySelectorAll("[data-severity]")) {
+      const key = button.dataset.severity;
+      const n = key === "all" ? data.counts.all : data.counts[key];
+      button.title = `${fmt(n)} รายการ`;
+    }
+  } catch (error) {
+    feedSub.textContent = `โหลดรายการไม่ได้ (${error.message})`;
+  } finally {
+    feed.busy = false;
+  }
+}
+
+// Shortly after a poll brings new events, fetch the list again.
+function feedSoon() {
+  if (feed.timer) return;
+  feed.timer = setTimeout(() => { feed.timer = null; loadFeed(); }, 1500);
+}
+
+for (const button of document.querySelectorAll("[data-severity]")) {
+  button.addEventListener("click", () => {
+    feed.severity = button.dataset.severity;
+    for (const b of document.querySelectorAll("[data-severity]")) b.setAttribute("aria-pressed", String(b === button));
+    feed.seen = new Set();
+    loadFeed();
+  });
+}
+pauseButton.addEventListener("click", () => {
+  feed.paused = !feed.paused;
+  pauseButton.setAttribute("aria-pressed", String(feed.paused));
+  pauseButton.textContent = feed.paused ? "▶" : "❚❚";
+  pauseButton.title = feed.paused ? "เล่นรายการต่อ" : "หยุดรายการชั่วคราว";
+  feedLive.textContent = feed.paused ? "หยุดอยู่" : "สด";
+  feedLive.classList.toggle("is-paused", feed.paused);
+  if (!feed.paused) loadFeed();
+});
+setInterval(loadFeed, 30000);
+loadFeed();

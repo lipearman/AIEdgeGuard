@@ -30,7 +30,7 @@ OUTCOMES = (
     "not_picked",      # never queued for the AI
 )
 
-# {inc_where} is one of the constant filters below, never user input.
+# {inc_where}, {columns} and {tail} are constants below, never user input.
 _FLOW_TEMPLATE = """
 WITH inc AS (
     SELECT id, alert_id, source, created_at, analysis, queued_at
@@ -63,8 +63,11 @@ dec AS (
       ) ranked
      ORDER BY incident_alert_id, rank
 )
-SELECT inc.source,
-       COALESCE(dec.outcome, CASE
+SELECT {columns}
+  FROM inc LEFT JOIN dec ON dec.incident_alert_id = inc.alert_id
+ {tail}
+"""
+OUTCOME_SQL = """COALESCE(dec.outcome, CASE
          WHEN inc.analysis IS NULL AND inc.queued_at IS NOT NULL THEN 'queued'
          WHEN inc.analysis IS NULL THEN 'not_picked'
          WHEN inc.analysis->'execution_provenance'->>'execution'
@@ -72,14 +75,13 @@ SELECT inc.source,
          WHEN COALESCE(inc.analysis->'recommended_action'->>'action_type','none')
               IN ('none','') THEN 'no_action'
          ELSE 'proposed_only'
-       END) AS outcome,
-       count(*) AS n,
-       min(inc.created_at) AS oldest
-  FROM inc LEFT JOIN dec ON dec.incident_alert_id = inc.alert_id
- GROUP BY 1, 2
-"""
+       END)"""
+GROUPED = {
+    "columns": "inc.source, " + OUTCOME_SQL + " AS outcome, count(*) AS n, min(inc.created_at) AS oldest",
+    "tail": "GROUP BY 1, 2",
+}
 IN_WINDOW = "%(start)s::timestamptz IS NULL OR created_at >= %(start)s"
-FLOW_SQL = _FLOW_TEMPLATE.format(inc_where=IN_WINDOW)
+FLOW_SQL = _FLOW_TEMPLATE.format(inc_where=IN_WINDOW, **GROUPED)
 
 # Live dots: what changed between two polls. A cursor is the newest incident id,
 # the newest decision id and the database clock at the previous poll.
@@ -104,7 +106,30 @@ SETTLED_SQL = _FLOW_TEMPLATE.format(inc_where="""id IN (
          WHERE d.action <> 'none'
            AND ((d.id > %(d0)s AND d.id <= %(d1)s)
                 OR (d.executed_at > %(t0)s AND d.executed_at <= %(t1)s)))
-       AND (""" + IN_WINDOW + ")")
+       AND (""" + IN_WINDOW + ")", **GROUPED)
+# Incoming alerts panel: the newest incidents, each with the outcome it holds
+# now. No addresses: the title is the sensor's own rule text.
+SEVERITIES = ("critical", "high", "medium", "low")
+Severity = Literal["all", "critical", "high", "medium", "low"]
+RECENT_LIMIT = 40
+RECENT_SQL = _FLOW_TEMPLATE.format(
+    inc_where="""id IN (
+        SELECT id FROM incidents
+         WHERE (%(start)s::timestamptz IS NULL OR created_at >= %(start)s)
+           AND (%(severity)s::text IS NULL OR severity = %(severity)s)
+         ORDER BY id DESC LIMIT %(limit)s)""",
+    columns="inc.id, inc.alert_id, inc.created_at, inc.source, inc.kind, inc.severity, inc.reason, "
+    + OUTCOME_SQL + " AS outcome",
+    tail="ORDER BY inc.id DESC",
+).replace(
+    "SELECT id, alert_id, source, created_at, analysis, queued_at",
+    "SELECT id, alert_id, source, created_at, analysis, queued_at, kind, severity, reason",
+)
+SEVERITY_SQL = """
+SELECT severity, count(*) FROM incidents
+ WHERE %(start)s::timestamptz IS NULL OR created_at >= %(start)s
+ GROUP BY 1
+"""
 # After a longer gap (a hidden tab, a lost connection) start again from now
 # rather than send a burst of old changes.
 STALE_AFTER = timedelta(minutes=5)
@@ -169,6 +194,31 @@ def shape_events(cursor, arrived, settled, reset):
     }
 
 
+def shape_recent(rows, severity_rows, window, now):
+    counts = {key: 0 for key in SEVERITIES}
+    for severity, count in severity_rows:
+        key = severity if severity in counts else "low"
+        counts[key] += count
+    return {
+        "window": window,
+        "end": now,
+        "counts": {"all": sum(counts.values()), **counts},
+        "items": [
+            {
+                "id": row[0],
+                "alert_id": row[1],
+                "at": row[2],
+                "source": row[3],
+                "kind": row[4],
+                "severity": row[5] if row[5] in SEVERITIES else "low",
+                "title": (row[6] or row[4] or "").strip()[:160],
+                "outcome": row[7],
+            }
+            for row in rows
+        ],
+    }
+
+
 @router.get("")
 async def alert_flow(response: Response, window: Window = "24h"):
     response.headers["Cache-Control"] = "no-store"
@@ -219,3 +269,22 @@ async def alert_flow_events(
             )
             settled = await cur.fetchall()
     return shape_events(cursor, arrived, settled, False)
+
+
+@router.get("/recent")
+async def alert_flow_recent(response: Response, window: Window = "24h", severity: Severity = "all"):
+    """The newest alerts for the Incoming alerts panel, newest first."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    now = datetime.now(UTC)
+    span = WINDOWS[window]
+    start = now - span if span else None
+    params = {"start": start, "severity": None if severity == "all" else severity, "limit": RECENT_LIMIT}
+    async with await db._connect() as conn:
+        await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        async with conn.cursor() as cur:
+            await cur.execute(RECENT_SQL, params)
+            rows = await cur.fetchall()
+            await cur.execute(SEVERITY_SQL, {"start": start})
+            severity_rows = await cur.fetchall()
+    return shape_recent(rows, severity_rows, window, now)
