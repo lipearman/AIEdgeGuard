@@ -42,13 +42,11 @@ function applyMotion() {
   motionButton.title = "ค่าเริ่มต้นคือเปิด กดเพื่อสลับ";
 }
 
-// Light or dark: follows the system until the button picks one, which is
-// remembered in this browser. alert-flow-theme.js sets it before first paint.
+// Dark by default; the button switches to light, and the choice is remembered
+// in this browser. alert-flow-theme.js sets it before first paint.
 const themeButton = document.getElementById("af-theme");
-const darkSystem = matchMedia("(prefers-color-scheme: dark)");
 function theme() {
-  const chosen = localStorage.getItem("af-theme");
-  return chosen === "dark" || chosen === "light" ? chosen : darkSystem.matches ? "dark" : "light";
+  return localStorage.getItem("af-theme") === "light" ? "light" : "dark";
 }
 function applyTheme() {
   const dark = theme() === "dark";
@@ -57,7 +55,7 @@ function applyTheme() {
   themeButton.setAttribute("aria-pressed", String(dark));
   themeButton.textContent = `โหมด: ${dark ? "มืด" : "สว่าง"}`;
   themeButton.setAttribute("aria-label", `${themeButton.textContent} กดเพื่อสลับ`);
-  themeButton.title = "ค่าเริ่มต้นตามระบบ กดเพื่อสลับมืด/สว่าง";
+  themeButton.title = "ค่าเริ่มต้นคือโหมดมืด กดเพื่อสลับ";
 }
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -411,7 +409,6 @@ themeButton.addEventListener("click", () => {
   applyTheme();
   redraw();
 });
-darkSystem.addEventListener("change", () => { applyTheme(); redraw(); });
 // Redraw whenever the stage changes size: the window, the fonts arriving, the layout.
 let resizeTimer;
 new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 120); }).observe(stage);
