@@ -142,8 +142,9 @@ button { font: inherit; }
 .af-total span { color: var(--muted); font-size: 13px; }
 .af-core { position: relative; width: clamp(170px, 30vh, 280px); height: clamp(170px, 30vh, 280px); display: grid; place-items: center; }
 .af-hud { display: block; }
-.af-state { display: inline-flex; align-items: center; gap: 7px; max-width: 30ch; text-align: center; line-height: 1.4; }
-.af-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--hud, var(--accent)); box-shadow: 0 0 8px var(--hud, var(--accent)); }
+/* One line always: a second line would push the dial up and down. */
+.af-state { display: block; max-width: min(340px, 100%); height: 1.7em; line-height: 1.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.af-state::before { content: ""; display: inline-block; vertical-align: 1px; margin-right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--hud, var(--accent)); box-shadow: 0 0 8px var(--hud, var(--accent)); }
 @keyframes af-spin { to { transform: rotate(360deg); } }
 @keyframes af-pulse { 0%, 100% { transform: scale(.85); opacity: .7; } 50% { transform: scale(1.15); opacity: 1; } }
 .af-engine small { color: var(--muted); font-size: 12px; }

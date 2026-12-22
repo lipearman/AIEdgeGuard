@@ -621,10 +621,10 @@ poll();
 // an outcome that just landed outranks AI work, which outranks new arrivals.
 // A state holds for at least 5 seconds unless a higher one comes in.
 const HUD_TEXT = {
-  watching: "เฝ้าระวัง · ไม่มีเหตุการณ์ใหม่ในช่วงนี้",
+  watching: "เฝ้าระวัง · ไม่มีเหตุการณ์ใหม่",
   incoming: "กำลังรับเหตุการณ์ใหม่",
   analyzing: "AI กำลังวิเคราะห์",
-  degraded: "AI วิเคราะห์ไม่จบ (โควตา หมดเวลา หรือตอบผิด)",
+  degraded: "AI วิเคราะห์ไม่จบ",
   contained: "ระบบเพิ่งบล็อกหรือหน่วงสำเร็จ",
   needs_you: "มีคำขอใหม่รอคุณอนุมัติ",
 };
@@ -657,8 +657,8 @@ function hudUpdate() {
   const meta = AlertHud.STATES[hud.state];
   document.getElementById("af-engine").style.setProperty("--hud", theme() === "dark" ? meta.dark : meta.light);
   let text = HUD_TEXT[hud.state];
-  if (hud.state === "analyzing" && queued) text += ` · รอในคิว ${fmt(queued)}`;
-  if (perMin && hud.state !== "watching") text += ` · เข้า ${fmt(perMin)} รายการ/นาที`;
+  if (hud.state === "analyzing" && queued) text += ` · คิว ${fmt(queued)}`;
+  else if (perMin && hud.state !== "watching") text += ` · ${fmt(perMin)}/นาที`;
   if (hud.el.textContent !== text) hud.el.textContent = text;
   hud.el.title = "ขั้นตอน: AI วิเคราะห์ → Policy → คนอนุมัติ";
 }
