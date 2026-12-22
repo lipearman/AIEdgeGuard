@@ -2,6 +2,7 @@
 
     docker exec <api> python -m app.translate_cli preview
     docker exec <api> python -m app.translate_cli run --calls 120 --keep 60 --by <name>
+    docker exec <api> python -m app.translate_cli explain --source trivy --calls 30 --by <name>
 
 Analyses written before the prompt asked for Thai have English reasoning
 only. Most are repeats: tens of thousands of incidents share a few thousand
@@ -15,6 +16,11 @@ late in the UTC day to use what would otherwise lapse. The
 usual client applies (redaction, pacing, the daily counter). Internal
 addresses hidden from the LLM are put back afterwards. Only empty Thai fields
 are filled; nothing else in the analysis changes.
+
+`explain` writes ahead what the alert drawer would write when a logged-in
+person opens an alert: Thai reasoning and remediation steps in both
+languages, one call per distinct reasoning of the given sources, so visitors
+who are not logged in see them too.
 """
 
 import argparse
@@ -29,6 +35,7 @@ import redis.asyncio as aioredis
 from app.config import settings
 from app.integrations import db, ollama_client
 from app.integrations.openai_client import LLMBudgetExceeded, LLMCoolingDown
+from app.agents.analysis import steps
 from app.redaction import restore_internal_ips
 
 LACKING = "analysis ? 'reasoning' AND coalesce(analysis->>'reasoning_th', '') = ''"
@@ -142,6 +149,65 @@ async def run(calls: int, keep: int, by: str) -> None:
     print(f"done: {made} calls, {texts} texts, {incidents:,} incidents")
 
 
+NO_STEPS = "analysis ? 'reasoning' AND NOT analysis ? 'remediation'"
+
+
+async def explain(sources: list[str], calls: int, keep: int, by: str) -> None:
+    from app.alert_flow import EXPLAIN_SYSTEM  # the drawer's own prompt
+
+    async with await db._connect() as conn:
+        rows = await (await conn.execute(f"""
+            SELECT DISTINCT ON (analysis->>'reasoning') analysis->>'reasoning', source, kind,
+                   analysis->>'attack_type', analysis->'recommended_action', analysis->>'reasoning_th'
+              FROM incidents WHERE {NO_STEPS} AND source = ANY(%s)
+             ORDER BY analysis->>'reasoning', id DESC""", (sources,))).fetchall()
+    print(f"{len(rows)} distinct texts to explain")
+    made = done = incidents = 0
+    for reasoning, source, kind, attack_type, action, th in rows:
+        if made >= calls:
+            break
+        left = unattended_limit() - await used_today()
+        if left <= keep:
+            print(f"stop: {left} unattended calls left today, keeping {keep} for live analysis")
+            break
+        content = json.dumps({"sensor": source, "kind": kind, "attack_type": attack_type,
+                              "reasoning": reasoning[:4000], "recommended_action": action},
+                             ensure_ascii=False)
+        raw = None
+        for _ in range(2):  # a stray quote breaks the JSON now and then
+            made += 1
+            try:
+                raw = await ollama_client.chat_json(EXPLAIN_SYSTEM, content, operator=False)
+                break
+            except (LLMBudgetExceeded, LLMCoolingDown) as exc:
+                print(f"stop: {exc}")
+                made = calls
+                break
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                print(f"call {made}: failed ({type(exc).__name__})")
+        if not isinstance(raw, dict):
+            continue
+        patch = {}
+        if not th and isinstance(raw.get("th"), str) and raw["th"].strip():
+            patch.update(reasoning_th=restore_internal_ips(reasoning, raw["th"].strip()[:4000]),
+                         reasoning_th_by="translate_cli")
+        fix, fix_th = steps(raw.get("remediation")), steps(raw.get("remediation_th"))
+        if not fix:
+            continue
+        patch.update(remediation=fix, remediation_th=fix_th, explained_by="translate_cli",
+                     explained_at=datetime.now(UTC).isoformat(), explained_run_by=by[:64])
+        async with await db._connect() as conn:
+            cur = await conn.execute(f"""
+                UPDATE incidents SET analysis = analysis || %s::jsonb
+                 WHERE {NO_STEPS} AND source = ANY(%s) AND analysis->>'reasoning' = %s""",
+                (json.dumps(patch, ensure_ascii=False), sources, reasoning))
+            await conn.commit()
+        done += 1
+        incidents += cur.rowcount
+        print(f"{source}: {cur.rowcount} incident(s), {len(fix)} steps")
+    print(f"done: {made} calls, {done} texts, {incidents} incidents")
+
+
 def _count(value: str) -> int:
     n = int(value)
     if not 0 <= n <= 800:
@@ -157,9 +223,17 @@ async def main(argv: list[str]) -> None:
     p.add_argument("--calls", type=_count, required=True)
     p.add_argument("--keep", type=_count, default=60)
     p.add_argument("--by", required=True)
+    p = sub.add_parser("explain")
+    p.add_argument("--source", action="append", required=True,
+                   choices=["trivy", "falco", "yara", "nuclei", "semgrep", "wazuh", "suricata", "crowdsec"])
+    p.add_argument("--calls", type=_count, required=True)
+    p.add_argument("--keep", type=_count, default=60)
+    p.add_argument("--by", required=True)
     a = parser.parse_args(argv)
     if a.cmd == "preview":
         await preview()
+    elif a.cmd == "explain":
+        await explain(a.source, a.calls, a.keep, a.by)
     else:
         await run(a.calls, a.keep, a.by)
 
