@@ -40,7 +40,6 @@ APPS = {
     "/claimplus/": "claimplus",
     "/sarentour/": "sarentour",
     "/erpnext/": "erpnext",
-    "/paperless/": "paperless",
     "/agentsoffice/": "agents-office",
     "/legalhub/": "legalhub",
     "/legalhub-rag/": "legalhub-rag",

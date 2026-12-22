@@ -30,7 +30,6 @@ chk "443 /AIEdgeGuard/health" 200 -H "Host: $H" http://127.0.0.1:18104/AIEdgeGua
 chk "443 /AIEdgeGuard/alert-flow" 200 -H "Host: $H" http://127.0.0.1:18104/AIEdgeGuard/alert-flow
 chk "443 / -> 404 (fallback)" 404 -H "Host: $H" http://127.0.0.1:18104/
 chk "443 /erpnext/" '30[1278]' -H "Host: $H" http://127.0.0.1:18104/erpnext/
-chk "443 /paperless/" '30[1278]' -H "Host: $H" http://127.0.0.1:18104/paperless/
 chk "443 /legalhub/" 200 -H "Host: $H" http://127.0.0.1:18104/legalhub/
 chk "443 /MetaTreader/" 200 -H "Host: $H" http://127.0.0.1:18104/MetaTreader/
 chk "443 /claimplus/api/health" 200 -H "Host: $H" http://127.0.0.1:18104/claimplus/api/health

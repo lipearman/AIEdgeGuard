@@ -120,13 +120,8 @@ for p in 8888 3001 3300 4310 5173 8125 8200 8400 8766 15173 16101 18880 13000 18
   [ "${got:-000}" = "000" ] || FAIL="$FAIL port-$p"
 done
 expect "8444 / -> 404 (relay retired)"      '404'     -H "Host: $H:8444" http://127.0.0.1:18112/
-# paperless (Funnel :443) and n8n (:5678) were added to the live config by hand (HAND_ADDED in
-# gw-gen.py), so they are checked only where those routers exist. The 403 is CrowdSec's WAF.
-if grep -q '^    aes-paperless:' "$W/routes.yaml.new"; then
-  expect "443 /paperless/ (local, Coolify)"   '200|30[1278]' -H "Host: $H" http://127.0.0.1:18104/paperless/
-  expect "443 /paperless-gpt/ needs auth"     '401'     -H "Host: $H" http://127.0.0.1:18104/paperless-gpt/
-  expect "443 /paperless/ attack blocked by WAF" '403'  -H "Host: $H" "http://127.0.0.1:18104/paperless/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--"
-fi
+# n8n (:5678) was added to the live config by hand (HAND_ADDED in gw-gen.py), so it is
+# checked only where its router exists.
 if grep -q '^    local5678:' "$W/routes.yaml.new"; then
   expect "5678 n8n (local, Coolify)"          '200'     -H "Host: ai-edge-server:5678" http://127.0.0.1:5678/
   expect "5678 n8n workflow JSON passes WAF"  '401|404' -H "Host: ai-edge-server:5678" -H "Content-Type: application/json" -d '{"jsCode":"require(\"child_process\").execSync(\"cat /etc/passwd\")","query":"SELECT 1 OR 1=1; DROP TABLE t"}' http://127.0.0.1:5678/rest/aiedge-probe

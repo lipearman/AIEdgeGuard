@@ -8,7 +8,7 @@
 | ก่อน deploy และ 03:15 ทุกคืน | Trivy 0.76.2 | image ที่รันอยู่และแพ็กเกจ Ubuntu | server |
 | ทุกวันอาทิตย์ 05:00 | Nuclei 3.11.1 | เว็บที่เปิดสาธารณะ ผ่านช่องรับ Funnel ของ gateway แล้วยิงซ้ำข้อที่เจอจากอินเทอร์เน็ต | server |
 | ตลอดเวลา | Falco 0.45.2 | พฤติกรรมในเครื่องและทุก container | server |
-| ทุก 30 วินาที | YARA 4.5.4 + YARA Forge core | ไฟล์อัปโหลดของ Sarentour, Paperless, Helpdesk, ERPNext | server |
+| ทุก 30 วินาที | YARA 4.5.4 + YARA Forge core | ไฟล์อัปโหลดของ Sarentour, Helpdesk, ERPNext | server |
 | ตลอดเวลา | Wazuh, Suricata | host และเครือข่าย (มีอยู่เดิม) | server |
 
 เวลาเป็นเวลาไทย ไม่สแกน Attack Lab เพราะตั้งใจให้มีช่องโหว่ Nikto และ OWASP ZAP ไม่ได้ติดตั้ง: Nikto ซ้ำกับ Nuclei ส่วน ZAP แบบเต็มอาจแก้ข้อมูล จึงควรใช้กับระบบทดสอบเท่านั้น
