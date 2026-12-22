@@ -116,6 +116,17 @@ def os_packages():
             "state": "update" if names else "ok", "note": note}
 
 
+def nuclei_version():
+    """Nuclei runs as a pinned image from nuclei_scan.py (weekly), not as a
+    container: read the pin. Its templates update themselves before each scan."""
+    try:
+        text = (Path(__file__).with_name("nuclei_scan.py")).read_text(encoding="utf-8")
+        found = re.search(r'projectdiscovery/nuclei:v(\d+\.\d+\.\d+)', text)
+        return ver(found.group(1)) if found else None
+    except OSError:
+        return None
+
+
 def office_ip():
     """The office's public IP is in the policy's protected_ranges (no automatic
     blocks). It is an ISP address: warn when it changes."""
@@ -147,6 +158,8 @@ def main():
         software("Wazuh agent (เครื่องนี้)", ver(run("dpkg-query", "-W", "-f", "${Version}", "wazuh-agent", timeout=30)),
                  "wazuh/wazuh", "sudo apt upgrade"),
         software("Falco", image_version("aiedge-falco", ["falco", "--version"], r"Falco version: (\S+)"), "falcosecurity/falco"),
+        software("Nuclei", nuclei_version(), "projectdiscovery/nuclei",
+                 "แก้ IMAGE ใน nuclei_scan.py (template อัปเดตเองก่อนสแกนทุกครั้ง)"),
         rules_age("Suricata กฎ (ET Open)", "aiedge-suricata", "/var/lib/suricata/rules/suricata.rules",
                   "docker exec aiedge-suricata suricata-update"),
         crowdsec_hub(),
@@ -155,7 +168,7 @@ def main():
     ]
     # Trivy's database and the YARA rules refresh themselves every day.
     result = {"checked_at": now(), "items": items,
-              "pending": sum(1 for x in items if x["state"] in ("update", "major"))}
+              "pending": sum(1 for x in items if x["state"] == "update")}  # a new major line alone is no task
     path = SPOOL / "updates.json"
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
