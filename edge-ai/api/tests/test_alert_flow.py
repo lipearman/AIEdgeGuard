@@ -1,5 +1,6 @@
 """Alert Flow: each incident lands in exactly one outcome, totals add up."""
 
+import json
 import sys
 import unittest
 from datetime import UTC, datetime
@@ -63,25 +64,54 @@ class Events(unittest.TestCase):
 
 
 class Recent(unittest.TestCase):
-    def test_recent_lists_alerts_with_their_outcome_and_no_address(self):
+    def test_recent_lists_alerts_with_their_outcome_and_request(self):
         now = datetime(2026, 12, 22, tzinfo=UTC)
         rows = [
-            (9, "suricata-a", now, "suricata", "network_ids", "medium", "ET SCAN SSH", "no_action"),
-            (8, "falco-b", now, "falco", "runtime", "weird", "", "queued"),
+            (9, "suricata-a", now, "suricata", "network_ids", "medium", "ET SCAN SSH", "no_action", "203.0.113.5"),
+            (8, "falco-b", now, "falco", "runtime", "weird", "", "queued", None),
         ]
-        out = alert_flow.shape_recent(rows, [("medium", 5), ("high", 2), ("weird", 1)], "24h", now)
+        requests = {9: {"method": "POST", "uri": "/x"}}
+        out = alert_flow.shape_recent(rows, [("medium", 5), ("high", 2), ("weird", 1)], "24h", now, requests)
+        self.assertEqual(out["items"][0]["source_ip"], "203.0.113.5")
+        self.assertEqual(out["items"][0]["request"], {"method": "POST", "uri": "/x"})
+        self.assertIsNone(out["items"][1]["request"])
         self.assertEqual(out["counts"], {"all": 8, "critical": 0, "high": 2, "medium": 5, "low": 1})
         self.assertEqual([i["id"] for i in out["items"]], [9, 8])
         self.assertEqual(out["items"][0]["outcome"], "no_action")
         self.assertEqual(out["items"][1]["severity"], "low")
         self.assertEqual(out["items"][1]["title"], "runtime")
-        self.assertNotIn("source_ip", repr(out))
 
     def test_recent_uses_the_same_outcome_rules_as_the_totals(self):
         self.assertIn(alert_flow.OUTCOME_SQL, alert_flow.RECENT_SQL)
         self.assertIn(alert_flow.OUTCOME_SQL, alert_flow.FLOW_SQL)
         self.assertIn("kind, severity, reason", alert_flow.RECENT_SQL)
-        self.assertNotIn("source_ip", alert_flow.RECENT_SQL)
+        self.assertIn("inc.source_ip", alert_flow.RECENT_SQL)
+        self.assertIn("source = 'crowdsec'", alert_flow.REQUEST_SQL)
+
+    def test_waf_request_is_read_from_the_crowdsec_alert(self):
+        event = {"kind": "waf", "event": {
+            "meta": [
+                {"key": "method", "value": '["POST"]'},
+                {"key": "target_uri", "value": '["/api/method/x"]'},
+                {"key": "name", "value": '["native_rule:932235"]'},
+                {"key": "msg", "value": '["Remote Command Execution"]'},
+                {"key": "user_agent", "value": '["Mozilla/5.0"]'},
+            ],
+            "events": [
+                {"meta": [{"key": "rule_name", "value": "native_rule:932235"},
+                          {"key": "target_fqdn", "value": "edge.example"},
+                          {"key": "data", "value": "Matched Data: & Comm"}]},
+                {"meta": [{"key": "rule_name", "value": "native_rule:949110"}]},
+            ],
+        }}
+        got = alert_flow.http_request(json.dumps(event))
+        self.assertEqual(got["method"], "POST")
+        self.assertEqual(got["uri"], "/api/method/x")
+        self.assertEqual(got["host"], "edge.example")
+        self.assertEqual(got["rule"], "native_rule:932235")
+        self.assertEqual(got["data"], "Matched Data: & Comm")
+        self.assertIsNone(alert_flow.http_request({"event": {"meta": []}}))
+        self.assertIsNone(alert_flow.http_request("not json"))
 
     def test_recent_filters_by_source_and_outcome(self):
         self.assertIn("source = ANY(%(sources)s)", alert_flow.RECENT_SQL)

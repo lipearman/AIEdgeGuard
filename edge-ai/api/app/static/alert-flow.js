@@ -720,7 +720,18 @@ function alertRow(item, fresh) {
   status.style.setProperty("--tone", OUTCOMES[item.outcome]?.[2] || "#94a3b8");
   status.title = OUTCOMES[item.outcome]?.[0] || "";
   foot.append(el("span", "", name), el("code", "", item.alert_id), status);
-  row.append(top, title, foot);
+  row.append(top, title);
+  // A CrowdSec alert (a WAF block above all): who sent which request.
+  const req = item.request;
+  if (req || (item.source === "crowdsec" && item.source_ip)) {
+    const line = el("div", "af-alert-req");
+    if (item.source_ip) line.append(el("span", "ip", item.source_ip));
+    if (req?.method) line.append(el("span", "method", req.method));
+    if (req?.uri) line.append(el("span", "uri", req.uri));
+    line.title = [item.source_ip, req?.method, req?.host ? `${req.host}${req?.uri || ""}` : req?.uri].filter(Boolean).join(" ");
+    row.append(line);
+  }
+  row.append(foot);
   if (detail.dialog.open && detail.alertId === item.alert_id) row.setAttribute("aria-current", "true");
   li.append(row);
   return li;
@@ -855,10 +866,26 @@ function renderDetail(data) {
     ["Alert ID", data.alert_id, true],
     ["แหล่ง", `${SOURCES[data.source]?.[0] || data.source} · ${data.kind}`],
     ["ระดับ", SEVERITY[data.severity]?.[0] || data.severity],
-    ["IP ต้นทาง", data.source_ip, true],
+    ["IP ต้นทาง", data.request ? "" : data.source_ip, true],
     ["เข้าคิว AI", data.queued_at ? when(data.queued_at) : ""],
     ["วิเคราะห์เมื่อ", data.analyzed_at ? when(data.analyzed_at) : ""],
   ]));
+
+  const req = data.request;
+  if (req) {
+    const url = el("p", "af-req-url");
+    if (req.method) url.append(el("span", "method", req.method));
+    url.append(el("code", "", `${req.host || ""}${req.uri || ""}`));
+    parts.push(section(data.kind === "waf" ? "Request ที่ WAF บล็อก" : "Request ที่ทำให้เกิด alert", url, facts([
+      ["IP ต้นทาง", data.source_ip, true],
+      ["Host", req.host, true],
+      ["กฎที่จับได้", req.rule, true],
+      ["ข้อความกฎ", req.message],
+      ["ส่วนที่จับได้", req.zone, true],
+      ["ข้อมูลที่ตรงกฎ", req.data, true],
+      ["User-Agent", req.user_agent, true],
+    ])));
+  }
 
   const analysis = data.analysis;
   if (analysis) {

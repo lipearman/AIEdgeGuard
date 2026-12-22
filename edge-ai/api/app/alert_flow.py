@@ -4,6 +4,7 @@ Read-only. Sources are the sensors that raised the incident; outcomes come from
 the response request linked to it (if any), otherwise from the AI analysis state.
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -108,7 +109,8 @@ SETTLED_SQL = _FLOW_TEMPLATE.format(inc_where="""id IN (
                 OR (d.executed_at > %(t0)s AND d.executed_at <= %(t1)s)))
        AND (""" + IN_WINDOW + ")", **GROUPED)
 # Incoming alerts panel: the newest incidents, each with the outcome it holds
-# now. No addresses: the title is the sensor's own rule text.
+# now. CrowdSec items also carry the request that set them off (source IP,
+# method, URL), so a WAF block shows who asked for what.
 SEVERITIES = ("critical", "high", "medium", "low")
 Severity = Literal["all", "critical", "high", "medium", "low"]
 RECENT_LIMIT = 40
@@ -117,14 +119,14 @@ SOURCE_FILTER = "(%(sources)s::text[] IS NULL OR source = ANY(%(sources)s))"
 SEVERITY_FILTER = "(%(severity)s::text IS NULL OR severity = %(severity)s)"
 _RECENT_COLUMNS = (
     "inc.id, inc.alert_id, inc.created_at, inc.source, inc.kind, inc.severity, inc.reason, "
-    + OUTCOME_SQL + " AS outcome"
+    + OUTCOME_SQL + " AS outcome, inc.source_ip"
 )
 
 
 def _with_detail(sql):
     return sql.replace(
         "SELECT id, alert_id, source, created_at, analysis, queued_at",
-        "SELECT id, alert_id, source, created_at, analysis, queued_at, kind, severity, reason",
+        "SELECT id, alert_id, source, created_at, analysis, queued_at, kind, severity, reason, source_ip",
     )
 
 
@@ -149,6 +151,79 @@ RECENT_BY_OUTCOME_SQL = _with_detail(_FLOW_TEMPLATE.format(
     columns=_RECENT_COLUMNS,
     tail=f"WHERE {OUTCOME_SQL} = %(outcome)s ORDER BY inc.id DESC LIMIT %(limit)s",
 ))
+# The stored CrowdSec alerts of the rows on show, read only for those rows.
+REQUEST_SQL = """
+SELECT id, event FROM incidents
+ WHERE id = ANY(%(ids)s) AND source = 'crowdsec'
+"""
+
+
+def _first(value):
+    """CrowdSec alert meta values are JSON lists in a string: '["POST"]'."""
+    if isinstance(value, str) and value.startswith("["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return value
+    if isinstance(value, list):
+        value = value[0] if value else None
+    return value if isinstance(value, str) and value else None
+
+
+def _meta(items):
+    if not isinstance(items, list):
+        return {}
+    return {
+        m["key"]: m.get("value")
+        for m in items
+        if isinstance(m, dict) and isinstance(m.get("key"), str)
+    }
+
+
+def http_request(event):
+    """The HTTP request behind a CrowdSec alert (a WAF block above all):
+    method, URL, host and the rule that matched. None when it holds none."""
+    if isinstance(event, str):
+        try:
+            event = json.loads(event)
+        except ValueError:
+            return None
+    if not isinstance(event, dict):
+        return None
+    alert = event.get("event") if isinstance(event.get("event"), dict) else event
+    top = _meta(alert.get("meta"))
+    inner = {}
+    events = alert.get("events")
+    if isinstance(events, list):
+        # The first matched rule, not the anomaly-score total that follows it.
+        for e in events:
+            m = _meta(e.get("meta") if isinstance(e, dict) else None)
+            if m and not inner:
+                inner = m
+            if m.get("rule_name") and "949110" not in str(m.get("rule_name")):
+                inner = m
+                break
+    def pick(*pairs):
+        for source, key in pairs:
+            value = _first(source.get(key))
+            if value:
+                return value
+        return None
+    request = {
+        "method": pick((top, "method")),
+        "uri": pick((top, "target_uri"), (inner, "uri")),
+        "host": pick((inner, "target_fqdn"), (top, "target_fqdn"), (top, "http_host")),
+        "rule": pick((top, "name"), (inner, "rule_name")),
+        "message": pick((top, "msg"), (inner, "message")),
+        "zone": pick((top, "matched_zones"), (inner, "matched_zones")),
+        "data": pick((inner, "data")),
+        "user_agent": pick((top, "user_agent")),
+    }
+    if not (request["uri"] or request["method"]):
+        return None
+    return {key: value[:600] for key, value in request.items() if value}
+
+
 # After a longer gap (a hidden tab, a lost connection) start again from now
 # rather than send a burst of old changes.
 STALE_AFTER = timedelta(minutes=5)
@@ -213,7 +288,7 @@ def shape_events(cursor, arrived, settled, reset):
     }
 
 
-def shape_recent(rows, severity_rows, window, now):
+def shape_recent(rows, severity_rows, window, now, requests=None):
     counts = {key: 0 for key in SEVERITIES}
     for severity, count in severity_rows or ():
         key = severity if severity in counts else "low"
@@ -232,6 +307,8 @@ def shape_recent(rows, severity_rows, window, now):
                 "severity": row[5] if row[5] in SEVERITIES else "low",
                 "title": (row[6] or row[4] or "").strip()[:160],
                 "outcome": row[7],
+                "source_ip": row[8] if len(row) > 8 else None,
+                "request": (requests or {}).get(row[0]),
             }
             for row in rows
         ],
@@ -319,6 +396,14 @@ async def alert_flow_recent(
         async with conn.cursor() as cur:
             await cur.execute(RECENT_BY_OUTCOME_SQL if by_outcome else RECENT_SQL, params)
             rows = await cur.fetchall()
+            requests = {}
+            ids = [row[0] for row in rows if row[3] == "crowdsec"]
+            if ids:
+                await cur.execute(REQUEST_SQL, {"ids": ids})
+                for inc_id, event in await cur.fetchall():
+                    found = http_request(event)
+                    if found:
+                        requests[inc_id] = found
             # Counting by severity within one outcome means working out every
             # outcome in the window (seconds on "all"); the page already has
             # the outcome's total from the flow, so skip it.
@@ -326,7 +411,7 @@ async def alert_flow_recent(
             if not by_outcome:
                 await cur.execute(SEVERITY_SQL, params)
                 severity_rows = await cur.fetchall()
-    return shape_recent(rows, severity_rows, window, now)
+    return shape_recent(rows, severity_rows, window, now, requests)
 
 
 DETAIL_SQL = """
@@ -365,4 +450,5 @@ async def alert_flow_incident(response: Response, alert_id: str = Path(max_lengt
             decisions = [dict(zip(names, r)) for r in await cur.fetchall()]
             await cur.execute(DETAIL_OUTCOME_SQL, params)
             outcome = (await cur.fetchone())[0]
-    return {**incident, "outcome": outcome, "decisions": decisions}
+    request = http_request(incident.get("event")) if incident.get("source") == "crowdsec" else None
+    return {**incident, "outcome": outcome, "request": request, "decisions": decisions}
