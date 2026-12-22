@@ -952,6 +952,47 @@ async function explain(alertId) {
   return { reasoning_th: data.reasoning_th, remediation: data.remediation, remediation_th: data.remediation_th };
 }
 
+// Everything the same IP sent through the gateway around the alert (Traefik's
+// access log): what it tried, and whether anything answered with content.
+function trafficSection(data) {
+  const t = data.traffic;
+  const items = t.items;
+  const time = (iso) => new Date(iso).toLocaleTimeString("th-TH", { hour12: false });
+  const day = (iso) => new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+  const first = items[0].at, last = items[items.length - 1].at;
+  const span = day(first) === day(last) ? `${day(first)} ${time(first)}–${time(last)}` : `${day(first)} ${time(first)} – ${day(last)} ${time(last)}`;
+  const codes = Object.entries(t.statuses).map(([code, n]) => `${code} × ${fmt(n)}`).join(" · ");
+  const served = items.filter((r) => r.status >= 200 && r.status < 300).length;
+  const summary = el("p", "af-traffic-sum",
+    `${fmt(t.total)} request · ${span} · ${fmt(t.paths)} path ไม่ซ้ำ · สถานะ ${codes}`);
+  const parts = [summary];
+  parts.push(el("p", served ? "af-traffic-warn" : "af-muted af-traffic-note", served
+    ? `มี ${fmt(served)} request ที่ได้ 2xx (มีเนื้อหาตอบกลับ) · ควรตรวจว่า path นั้นเปิดเผยอะไรหรือไม่`
+    : "ไม่มี request ไหนได้เนื้อหาตอบกลับ (ไม่มีสถานะ 2xx)"));
+  const wrap = el("div", "af-traffic-wrap");
+  const table = el("table", "af-traffic");
+  const head = el("tr");
+  for (const h of ["เวลา", "Method", "Path", "สถานะ", "แอป"]) head.append(el("th", "", h));
+  table.append(el("thead"), el("tbody"));
+  table.tHead.append(head);
+  for (const r of items) {
+    const tr = el("tr");
+    if (r.status >= 200 && r.status < 300) tr.className = "ok";
+    else if (r.status === 403) tr.className = "blocked";
+    const at = el("td", "", time(r.at));
+    at.title = new Date(r.at).toLocaleString("th-TH");
+    const path = el("td", "path", r.path);
+    path.title = `${r.host}${r.path}`;
+    tr.append(at, el("td", "", r.method), path, el("td", "code", String(r.status || "–")), el("td", "app", r.router || "–"));
+    table.tBodies[0].append(tr);
+  }
+  wrap.append(table);
+  parts.push(wrap);
+  if (t.total > items.length) parts.push(el("p", "af-muted af-traffic-note", `แสดง ${fmt(items.length)} รายการแรกจาก ${fmt(t.total)}`));
+  parts.push(el("p", "af-muted af-traffic-note", `จาก log ของ Traefik ช่วง ±${t.span_hours} ชม. รอบเวลาที่เกิด alert · log เก่าถูกลบตามรอบ alert เก่าอาจไม่มีข้อมูลส่วนนี้`));
+  return section(`Request จาก IP นี้ (${fmt(t.total)})`, ...parts);
+}
+
 // CVEs named in the alert, with what is known here: CISA's known-exploited
 // list and EPSS. CVSS is not kept locally, so each id links to NVD.
 function cveSection(data) {
@@ -1029,6 +1070,7 @@ function renderDetail(data) {
   }
 
   if (data.cves?.length) parts.push(cveSection(data));
+  if (data.traffic?.total) parts.push(trafficSection(data));
 
   const analysis = data.analysis;
   if (analysis) {

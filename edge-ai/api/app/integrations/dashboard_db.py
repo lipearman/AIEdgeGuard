@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS gateway_requests (
  raw jsonb NOT NULL, collected_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS gateway_requests_observed ON gateway_requests(observed_at);
+CREATE INDEX IF NOT EXISTS gateway_requests_source ON gateway_requests(source_ip, observed_at);
 """
 
 SPECS = {

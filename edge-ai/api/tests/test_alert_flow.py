@@ -144,6 +144,17 @@ class Recent(unittest.TestCase):
         self.assertEqual(translate_cli.pack(rows, skip), ["b" * 1000, "c" * 1500])
         self.assertIn("a" * 5000, skip)
 
+    def test_traffic_from_the_ip_is_summarised(self):
+        t = datetime(2026, 12, 22, 9, 19, tzinfo=UTC)
+        rows = [(t, "GET", "/phpinfo2.php", "h", 404, "", 54),
+                (t, "GET", "/.env", "h", 403, "edgeguard@file", 54),
+                (t, "GET", "/.env", "h", 404, "", 54)]
+        out = alert_flow.shape_traffic(rows, alert_flow.TRAFFIC_SPAN)
+        self.assertEqual((out["total"], out["paths"], out["statuses"]), (54, 2, {403: 1, 404: 2}))
+        self.assertEqual(out["items"][1]["router"], "edgeguard")
+        self.assertEqual(alert_flow.shape_traffic([], alert_flow.TRAFFIC_SPAN)["total"], 0)
+        self.assertIn("source_ip = %(ip)s", alert_flow.TRAFFIC_SQL)
+
     def test_device_reads_the_user_agent(self):
         d = alert_flow.device
         self.assertEqual(d("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"),

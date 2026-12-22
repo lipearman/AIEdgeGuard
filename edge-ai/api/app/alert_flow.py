@@ -487,6 +487,37 @@ SELECT c.cve, k.vendor, k.product, k.title, k.ransomware, k.date_added, k.requir
 """
 
 
+# What the same source IP sent through the gateway around the alert, from
+# Traefik's access log (kept for a limited time, so older alerts may have none).
+TRAFFIC_SPAN = timedelta(hours=24)
+TRAFFIC_LIMIT = 300
+TRAFFIC_SQL = """
+SELECT observed_at, method, path, host, status, router, count(*) OVER () AS total
+  FROM gateway_requests
+ WHERE source_ip = %(ip)s
+   AND observed_at BETWEEN %(at)s::timestamptz - %(span)s AND %(at)s::timestamptz + %(span)s
+ ORDER BY observed_at
+ LIMIT %(limit)s
+"""
+
+
+def shape_traffic(rows, span):
+    statuses = {}
+    for r in rows:
+        statuses[r[4]] = statuses.get(r[4], 0) + 1
+    return {
+        "span_hours": int(span.total_seconds() // 3600),
+        "total": rows[0][6] if rows else 0,
+        "statuses": dict(sorted(statuses.items())),
+        "paths": len({r[2] for r in rows}),
+        "items": [
+            {"at": r[0], "method": r[1], "path": r[2][:400], "host": r[3], "status": r[4],
+             "router": (r[5] or "").removesuffix("@file")}
+            for r in rows
+        ],
+    }
+
+
 def cve_ids(event):
     text = event if isinstance(event, str) else json.dumps(event or {}, ensure_ascii=False)
     seen = []
@@ -547,6 +578,11 @@ async def alert_flow_incident(response: Response, alert_id: str = Path(max_lengt
             decisions = [dict(zip(names, r)) for r in await cur.fetchall()]
             await cur.execute(DETAIL_OUTCOME_SQL, params)
             outcome = (await cur.fetchone())[0]
+            traffic = None
+            if incident.get("source_ip"):
+                await cur.execute(TRAFFIC_SQL, {"ip": incident["source_ip"], "at": incident["created_at"],
+                                                "span": TRAFFIC_SPAN, "limit": TRAFFIC_LIMIT})
+                traffic = shape_traffic(await cur.fetchall(), TRAFFIC_SPAN)
             cves = []
             ids = cve_ids(incident.get("event"))
             if ids:
@@ -554,7 +590,7 @@ async def alert_flow_incident(response: Response, alert_id: str = Path(max_lengt
                 found = {r[0]: r for r in await cur.fetchall()}
                 cves = [shape_cve(cve, found.get(cve)) for cve in ids]
     request = http_request(incident.get("event")) if incident.get("source") == "crowdsec" else None
-    return {**incident, "outcome": outcome, "request": request, "cves": cves, "decisions": decisions}
+    return {**incident, "outcome": outcome, "request": request, "cves": cves, "traffic": traffic, "decisions": decisions}
 
 
 # Analyses written before these fields have English reasoning only and no
