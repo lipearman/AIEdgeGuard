@@ -70,6 +70,9 @@ allowlist:
 own_infrastructure:
   - 192.168.1.28/32 # ai-edge-server on the LAN
   - 100.69.7.7/32 # ai-edge-server on the tailnet
+  # The operator PC (desktop-rj8bofv) on the tailnet. Its SSH sessions to the
+  # server read as scans; it still raises incidents, just no block requests.
+  - 100.96.132.9/32
   - 172.30.42.0/24 # gateway ingress bridge: Funnel entry (.1), Traefik, CrowdSec
 protected_ranges: # NEVER auto-blocked — human approval only
   - 127.0.0.0/8
