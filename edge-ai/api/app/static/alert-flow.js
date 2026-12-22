@@ -163,6 +163,7 @@ function render() {
     const text = el("span");
     const sub = el("small", "", outcomeSub(outcome.key, outcome, data));
     sub.title = sub.textContent;
+    button.title = sub.textContent ? `${label}: ${sub.textContent}` : label;
     text.append(el("span", "label", label), sub);
     button.append(el("span", "anchor"), bar, num, text);
     bind(button, { type: "outcome", key: outcome.key });

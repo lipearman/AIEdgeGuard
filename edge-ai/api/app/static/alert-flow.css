@@ -78,7 +78,7 @@ button { font: inherit; }
 .af-segment button[aria-pressed="true"] { background: var(--hover); color: var(--ink); box-shadow: var(--raised); font-weight: 600; }
 
 .af-stage {
-  position: relative; display: grid; grid-template-columns: minmax(170px, 260px) 1fr minmax(280px, 380px);
+  position: relative; display: grid; grid-template-columns: minmax(150px, 220px) 1fr minmax(190px, 260px);
   align-items: center; flex: 1; min-height: 470px; margin-top: 14px;
 }
 .af-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -121,12 +121,16 @@ button { font: inherit; }
 .af-sources small, .af-outcomes small { display: block; color: var(--muted); font-size: 12px; }
 
 .af-outcomes .af-item { align-items: flex-start; padding: 3px 6px; }
-.af-outcomes small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; }
+/* Compact outcomes so the flow keeps the width: one-line subtitles (the full
+   text is in the tooltip), and none at all on outcomes with no alerts. */
+.af-outcomes small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+.af-outcomes .is-zero small { display: none; }
+.af-outcomes .af-item { gap: 8px; }
 .af-outcomes .af-item > span:last-child { min-width: 0; }
 .af-outcomes .anchor { margin-top: 6px; }
 .af-outcomes .bar { width: 3px; align-self: stretch; border-radius: 2px; flex: none; }
-.af-outcomes .num { font: 600 18px/1.2 "Barlow Condensed", sans-serif; min-width: 5.2ch; text-align: right; }
-.af-outcomes .label { font-size: 14px; font-weight: 600; }
+.af-outcomes .num { font: 600 18px/1.2 "Barlow Condensed", sans-serif; min-width: 3.6ch; text-align: right; }
+.af-outcomes .label { font-size: 13.5px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .af-outcomes .is-zero { opacity: .45; }
 .af-outcomes .is-zero .label { font-weight: 400; }
 
@@ -252,7 +256,8 @@ button { font: inherit; }
   .af-sources, .af-outcomes { padding-left: 30px; }
   .af-sources .af-item .anchor { order: -1; margin-left: 0; }
   .af-engine { justify-self: center; }
-  .af-outcomes small { white-space: normal; max-width: none; }
+  .af-outcomes small { white-space: normal; }
+  .af-outcomes .label { white-space: normal; }
   .af-core { width: 120px; height: 120px; }
   .af-shield { width: 34px; }
   .af-sources { gap: 6px; }
