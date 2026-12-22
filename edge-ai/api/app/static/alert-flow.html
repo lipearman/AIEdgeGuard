@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#0e131b" />
     <title>Alert Flow — AIEdgeGuard</title>
     <link rel="stylesheet" href="static/fonts/mission-fonts.css" />
-    <script src="static/alert-flow-theme.js?v=11"></script>
-    <link rel="stylesheet" href="static/alert-flow.css?v=11" />
-    <script src="static/alert-flow.js?v=11" defer></script>
+    <script src="static/alert-flow-theme.js?v=12"></script>
+    <link rel="stylesheet" href="static/alert-flow.css?v=12" />
+    <script src="static/alert-flow.js?v=12" defer></script>
   </head>
   <body>
     <header class="af-header">
@@ -73,6 +73,10 @@
         <button type="button" class="af-pause" id="af-pause" aria-pressed="false" title="หยุดรายการชั่วคราว">❚❚</button>
       </div>
       <p class="af-feed-sub" id="af-feed-sub">กำลังโหลด…</p>
+      <div class="af-filter" id="af-filter" hidden>
+        <span id="af-filter-text"></span>
+        <button type="button" id="af-filter-clear" aria-label="ล้างตัวกรอง" title="ล้างตัวกรอง">✕</button>
+      </div>
       <div class="af-segment af-sev" role="group" aria-label="ระดับความรุนแรง">
         <button type="button" data-severity="all" aria-pressed="true">ทั้งหมด</button>
         <button type="button" data-severity="critical" aria-pressed="false">Crit</button>

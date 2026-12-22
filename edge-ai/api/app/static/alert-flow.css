@@ -126,7 +126,10 @@ button { font: inherit; }
 .af-outcomes small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
 .af-outcomes .is-zero small { display: none; }
 .af-outcomes .af-item { gap: 8px; }
-.af-outcomes .af-item > span:last-child { min-width: 0; }
+/* Grid items default to their content width; let them shrink so long
+   subtitles end in an ellipsis inside the column. */
+.af-sources li, .af-outcomes li { min-width: 0; }
+.af-outcomes .af-item > span:last-child { min-width: 0; flex: 1; }
 .af-outcomes .anchor { margin-top: 6px; }
 .af-outcomes .bar { width: 3px; align-self: stretch; border-radius: 2px; flex: none; }
 .af-outcomes .num { font: 600 18px/1.2 "Barlow Condensed", sans-serif; min-width: 3.6ch; text-align: right; }
@@ -182,6 +185,12 @@ button { font: inherit; }
 .af-pause[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-line); }
 .af-feed-sub { margin: 6px 16px 10px; color: var(--muted); font-size: 12.5px; }
 .af-sev { margin: 0 16px 10px; align-self: flex-start; }
+.af-filter { margin: 0 16px 10px; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 32px);
+  padding: 3px 4px 3px 10px; border-radius: 999px; border: 1px solid var(--accent-line); color: var(--accent); font-size: 12.5px; }
+.af-filter[hidden] { display: none; }
+.af-filter span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-filter button { border: 0; background: none; color: inherit; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; flex: none; }
+.af-filter button:hover { background: var(--hover); }
 .af-sev button { padding: 4px 10px; font-size: 13px; }
 .af-feed-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
 .af-feed-list li { border-bottom: 1px solid var(--line); }

@@ -19,7 +19,7 @@ const OUTCOMES = {
   policy_stopped: ["Policy ไม่อนุญาต", "AI เสนอ แต่กฎไม่ยอมให้ทำ", "#d97706"],
   no_action: ["AI ดูแล้ว ไม่ต้องทำอะไร", "ประเมินแล้วไม่เสนอการตอบโต้", "#0ea5e9"],
   proposed_only: ["AI เสนอ แต่ไม่มีคำขอ", "ไม่มีคำขออนุมัติถูกบันทึก", "#a16207"],
-  ai_skipped: ["AI วิเคราะห์ไม่จบ", "ติดโควตา หมดเวลา คำตอบผิดรูปแบบ หรือหลุดจากคิว", "#f59e0b"],
+  ai_skipped: ["AI วิเคราะห์ไม่จบ", "ติดโควตา หมดเวลา ตอบผิดรูปแบบ หรือหลุดคิว", "#f59e0b"],
   queued: ["รอ AI วิเคราะห์", "", "#2563eb"],
   not_picked: ["ไม่ได้เข้าคิว", "ยังไม่ได้ส่งให้ AI", "#94a3b8"],
 };
@@ -381,6 +381,7 @@ function bind(button, focus) {
 function setFocus(focus) {
   state.focus = focus;
   applyFocus();
+  syncFeedFilter();
 }
 
 function applyFocus() {
@@ -461,7 +462,7 @@ for (const button of document.querySelectorAll("[data-window]")) {
     history.replaceState(null, "", url);
     load();
     feed.seen = new Set();
-    loadFeed();
+    if (!syncFeedFilter()) loadFeed();
   });
 }
 applyMotion();
@@ -670,30 +671,76 @@ function alertRow(item, fresh) {
   return li;
 }
 
+// A sensor or an outcome clicked on the flow (and so locked) narrows the list.
+// Returns true when the filter changed and the list was reloaded.
+function syncFeedFilter() {
+  const next = state.locked && state.focus ? { ...state.focus } : null;
+  const same = (next?.type ?? null) === (feed.filter?.type ?? null) && (next?.key ?? null) === (feed.filter?.key ?? null);
+  if (same) return false;
+  feed.filter = next;
+  const chip = document.getElementById("af-filter");
+  chip.hidden = !next;
+  if (next) {
+    const name = next.type === "source"
+      ? sourceMeta(next.key, state.sources.find((s) => s.source === next.key) || {})[0]
+      : OUTCOMES[next.key]?.[0] || next.key;
+    document.getElementById("af-filter-text").textContent = `กรอง: ${next.type === "source" ? "แหล่ง" : "ผลลัพธ์"} ${name}`;
+  }
+  feed.seen = new Set();
+  feedList.replaceChildren(el("li", "af-feed-empty", "กำลังโหลด…"));
+  loadFeed();
+  return true;
+}
+document.getElementById("af-filter-clear").addEventListener("click", () => {
+  state.locked = false;
+  setFocus(null);
+});
+
+function filterCount() {
+  const f = feed.filter;
+  if (!f || !state.data) return null;
+  if (f.type === "outcome") return state.data.outcomes.find((o) => o.key === f.key)?.count ?? null;
+  return state.sources.find((s) => s.source === f.key)?.total ?? null;
+}
+
 async function loadFeed() {
-  if (feed.paused || feed.busy || document.hidden) return;
+  if (feed.busy) { feed.again = true; return; }
+  if (feed.paused || document.hidden) return;
   feed.busy = true;
+  feed.again = false;
   try {
     const query = new URLSearchParams({ window: state.window, severity: feed.severity });
+    const f = feed.filter;
+    if (f?.type === "source") {
+      const group = state.sources.find((s) => s.source === f.key);
+      for (const key of group?.members || [f.key]) query.append("source", key);
+    }
+    if (f?.type === "outcome") query.set("outcome", f.key);
     const response = await fetch(new URL(`alert-flow/recent?${query}`, api), { signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     const first = feed.seen.size === 0;
     const rows = data.items.map((item) => alertRow(item, !first && !feed.seen.has(item.id)));
     feed.seen = new Set(data.items.map((item) => item.id));
-    if (!rows.length) rows.push(el("li", "af-feed-empty", "ยังไม่มี alert ในช่วงนี้"));
+    if (!rows.length) rows.push(el("li", "af-feed-empty", feed.filter ? "ไม่มี alert ที่ตรงกับตัวกรองในช่วงนี้" : "ยังไม่มี alert ในช่วงนี้"));
     feedList.replaceChildren(...rows);
-    const shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
-    feedSub.textContent = `${fmt(shown)} รายการ ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
+    // Counts by severity come with the list, except for an outcome filter:
+    // then the outcome's total comes from the flow itself.
+    let shown = null;
+    if (data.counts) shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
+    else if (feed.severity === "all") shown = filterCount();
+    const lead = shown === null ? `ล่าสุด ${fmt(data.items.length)} รายการ` : `${fmt(shown)} รายการ`;
+    feedSub.textContent = `${lead} ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
     for (const button of document.querySelectorAll("[data-severity]")) {
       const key = button.dataset.severity;
-      const n = key === "all" ? data.counts.all : data.counts[key];
-      button.title = `${fmt(n)} รายการ`;
+      const n = data.counts && (key === "all" ? data.counts.all : data.counts[key]);
+      button.title = data.counts ? `${fmt(n)} รายการ` : "";
     }
   } catch (error) {
     feedSub.textContent = `โหลดรายการไม่ได้ (${error.message})`;
   } finally {
     feed.busy = false;
+    if (feed.again) loadFeed();
   }
 }
 
@@ -844,6 +891,9 @@ detail.dialog.addEventListener("close", () => {
 
 // Shortly after a poll brings new events, fetch the list again.
 function feedSoon() {
+  // Filtering by outcome over 7 days or everything takes a few seconds on the
+  // database; then the list keeps to its 30-second refresh.
+  if (feed.filter?.type === "outcome" && state.window !== "24h") return;
   if (feed.timer) return;
   feed.timer = setTimeout(() => { feed.timer = null; loadFeed(); }, 1500);
 }
