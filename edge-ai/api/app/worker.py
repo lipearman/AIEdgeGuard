@@ -14,6 +14,7 @@ import redis.asyncio as aioredis
 
 from app import intelligence, knowledge
 from app.agents import learning
+from app.agents.decision import _ip_in_ranges, load_policy
 from app.agents.analysis import analyze_event, provenance, provided_citations
 from app.config import settings
 from app.integrations import db
@@ -202,6 +203,34 @@ def _fallback_analysis(reason: str, severity: str) -> dict:
     }
 
 
+def _own_source(ip) -> bool:
+    """True when the alert comes from one of our own machines (policy.yaml
+    own_infrastructure). The policy refuses any block or rate limit on them,
+    so asking the AI would spend a call on a proposal that can never run."""
+    if not ip:
+        return False
+    try:
+        return _ip_in_ranges(str(ip), load_policy().get("own_infrastructure") or [])
+    except Exception as exc:  # noqa: BLE001 -- unreadable policy: let the AI look
+        sys.stderr.write(f"[worker] own-infrastructure check failed: {type(exc).__name__}\n")
+        return False
+
+
+def _own_source_analysis(incident) -> dict:
+    return {
+        "attack_type": "own_infrastructure",
+        "severity": incident.get("severity") or "medium",
+        "confidence": 0.0,
+        "reasoning": "Source is our own infrastructure (policy own_infrastructure); "
+        "not sent to the AI because no block or rate limit could be approved. Evidence is kept",
+        "reasoning_th": "ต้นทางเป็นเครื่องของเราเอง (own_infrastructure ใน policy) "
+        "จึงไม่ส่งให้ AI เพราะสั่งบล็อกหรือหน่วงเครื่องนี้ไม่ได้อยู่แล้ว หลักฐานยังเก็บไว้ครบ",
+        "prompt_injection_suspected": False,
+        "needs_human_review": False,
+        "recommended_action": {"action_type": "none", "duration_seconds": 0, "target": ""},
+    }
+
+
 async def _process(r, msg_id, fields) -> None:
     payload = json.loads(fields.get("json", "{}"))
     alert_id = payload.get("event_id", "")
@@ -231,6 +260,16 @@ async def _process(r, msg_id, fields) -> None:
         "destination": "(from alert context)",
         "evidence": _compact_evidence(incident),
     }
+    if _own_source(incident.get("source_ip")):
+        analysis = _own_source_analysis(incident)
+        analysis["execution_provenance"] = provenance(event, execution="skipped_own_infrastructure")
+        analysis["source_citations"] = []
+        analysis["reviewed_memory_sources"] = []
+        analysis["memory_policy"] = "latest_true_positive_reviews_only"
+        stored = await db.set_analysis(alert_id, analysis)
+        await r.xack(STREAM, GROUP, msg_id)
+        sys.stderr.write(f"[worker] {alert_id}: own infrastructure, AI skipped; stored={stored}\n")
+        return
     try:
         enrichment = await intelligence.event_context(incident.get("event") or {})
         if enrichment:

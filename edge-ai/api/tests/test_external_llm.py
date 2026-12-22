@@ -315,6 +315,32 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["execution_provenance"]["execution"], execution)
             self.assertEqual(self.acked, 1)
 
+    async def test_own_infrastructure_source_is_not_sent_to_the_ai(self):
+        for ip, sent in (("192.168.1.28", False), ("100.96.132.9", False), ("100.96.132.10", True), ("203.0.113.5", True), (None, True)):
+            redis, stored, llm = AsyncMock(), AsyncMock(return_value=True), AsyncMock(side_effect=ValueError("bad"))
+            incident = {"source": "suricata", "kind": "ids", "severity": "medium", "event": {}, "reason": "SSDP", "source_ip": ip}
+            with (
+                external(learning_enabled=False),
+                patch.object(worker.db, "get_incident", AsyncMock(return_value=incident)),
+                patch.object(worker.db, "set_analysis", stored),
+                patch.object(worker.intelligence, "event_context", AsyncMock(return_value=None)),
+                patch.object(worker.knowledge, "event_context", AsyncMock(return_value=None)),
+                patch.object(worker, "analyze_event", llm),
+            ):
+                await worker._process(redis, "1-0", {"json": '{"event_id": "a"}'})
+            self.assertEqual(llm.await_count, int(sent), ip)
+            self.assertEqual(redis.xack.await_count, 1, ip)
+            result = stored.await_args.args[1]
+            if not sent:
+                self.assertEqual(result["attack_type"], "own_infrastructure")
+                self.assertFalse(result["needs_human_review"])
+                self.assertEqual(result["recommended_action"]["action_type"], "none")
+                self.assertEqual(result["execution_provenance"]["execution"], "skipped_own_infrastructure")
+
+    async def test_unreadable_policy_still_sends_to_the_ai(self):
+        with patch.object(worker, "load_policy", side_effect=OSError("gone")):
+            self.assertFalse(worker._own_source("192.168.1.28"))
+
     async def test_outage_or_missing_key_keeps_the_event_queued(self):
         for error in (httpx.ConnectError("down"), openai_client.LLMConfigError("no key")):
             with self.assertRaises(type(error)):

@@ -833,6 +833,7 @@ const EXECUTION = {
   timeout: "ข้าม: AI ตอบไม่ทันเวลา",
   invalid_answer: "ข้าม: AI ตอบผิดรูปแบบ",
   lost_from_queue: "ข้าม: หลุดจากคิวนานเกินไป",
+  skipped_own_infrastructure: "ไม่ส่ง AI: ต้นทางเป็นเครื่องของเราเอง",
 };
 const DECISION_STATUS = {
   pending_approval: "รออนุมัติ",
