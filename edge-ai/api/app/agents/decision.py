@@ -12,7 +12,8 @@ Verdicts:
                       foreign: see auto_guard in policy.yaml)
   pending_approval  — policy wants a human (protected range, low confidence,
                       unknown attack type, unsupported action, cooldown hit)
-  deny              — action outside the allowlist entirely
+  deny              — action outside the allowlist entirely, or a target that
+                      is our own infrastructure (nobody would ever approve it)
 """
 
 import ipaddress
@@ -131,6 +132,18 @@ def evaluate(
             "deny",
             "proposed target differs from the observed source IP",
             checks=checks + ["target mismatch"],
+        )
+
+    # 2b. our own infrastructure: blocking or throttling it would cut off the
+    #     security host, the gateway or every Funnel user. Such a request can
+    #     never be approved, so none is made; the incident itself still shows.
+    if _ip_in_ranges(target, policy.get("own_infrastructure") or []):
+        return Decision(
+            "deny",
+            f"target {target} is our own infrastructure — no {action} proposed",
+            action=action,
+            target=target,
+            checks=checks + [f"target={target} is own infrastructure"],
         )
 
     # 3. protected ranges are NEVER auto-approved (human approval required,

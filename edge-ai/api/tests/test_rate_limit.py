@@ -51,8 +51,8 @@ class RateLimitPolicyTests(unittest.TestCase):
                          (float(spec["requests_per_second"]), int(spec["burst"])))
 
     def test_same_gates_as_blocks(self):
-        self.assertEqual(self.evaluate(source_ip="100.69.7.7").verdict, "pending_approval")
-        self.assertEqual(self.evaluate(source_ip="172.30.42.1").verdict, "pending_approval")
+        self.assertEqual(self.evaluate(source_ip="100.96.132.9").verdict, "pending_approval")
+        self.assertEqual(self.evaluate(source_ip="172.18.0.5").verdict, "pending_approval")
         self.assertEqual(self.evaluate(confidence=0.3).verdict, "pending_approval")
         self.assertEqual(self.evaluate(needs_human_review=True).verdict, "pending_approval")
         self.assertEqual(
