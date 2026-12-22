@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#0e131b" />
     <title>Alert Flow — AIEdgeGuard</title>
     <link rel="stylesheet" href="static/fonts/mission-fonts.css" />
-    <script src="static/alert-flow-theme.js?v=7"></script>
-    <link rel="stylesheet" href="static/alert-flow.css?v=7" />
-    <script src="static/alert-flow.js?v=7" defer></script>
+    <script src="static/alert-flow-theme.js?v=9"></script>
+    <link rel="stylesheet" href="static/alert-flow.css?v=9" />
+    <script src="static/alert-flow.js?v=9" defer></script>
   </head>
   <body>
     <header class="af-header">
@@ -23,6 +23,7 @@
       </nav>
     </header>
 
+    <div class="af-layout">
     <main class="af-card">
       <div class="af-top">
         <div>
@@ -65,5 +66,22 @@
         <span id="af-also"></span>
       </footer>
     </main>
+
+    <aside class="af-feed" aria-labelledby="af-feed-title">
+      <div class="af-feed-head">
+        <h2 id="af-feed-title">Incoming alerts <span class="af-live" id="af-live">สด</span></h2>
+        <button type="button" class="af-pause" id="af-pause" aria-pressed="false" title="หยุดรายการชั่วคราว">❚❚</button>
+      </div>
+      <p class="af-feed-sub" id="af-feed-sub">กำลังโหลด…</p>
+      <div class="af-segment af-sev" role="group" aria-label="ระดับความรุนแรง">
+        <button type="button" data-severity="all" aria-pressed="true">ทั้งหมด</button>
+        <button type="button" data-severity="critical" aria-pressed="false">Crit</button>
+        <button type="button" data-severity="high" aria-pressed="false">High</button>
+        <button type="button" data-severity="medium" aria-pressed="false">Med</button>
+        <button type="button" data-severity="low" aria-pressed="false">Low</button>
+      </div>
+      <ol class="af-feed-list" id="af-feed-list" aria-live="polite"></ol>
+    </aside>
+    </div>
   </body>
 </html>

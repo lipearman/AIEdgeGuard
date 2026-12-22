@@ -251,6 +251,12 @@ function draw() {
     });
   };
 
+  if (stacked.matches) {
+    drawStacked(defs, base, core, total);
+    links.append(liveLayer);
+    return;
+  }
+
   const sourceY = band(state.sources.map((item) => width(item.total)));
   state.sources.forEach((item, i) => {
     const anchor = sourceList.querySelector(`[data-source="${CSS.escape(item.source)}"] .anchor`);
@@ -279,6 +285,58 @@ function draw() {
     dot(`o${j}`, outcome.count, color, attrs, total);
   });
   links.append(liveLayer);
+}
+
+// Phones: sources, engine and outcomes stack in one column. Lines run down a
+// gutter on the left: each sensor's line joins the gutter and turns into the
+// engine's upper left; each outcome's line leaves its lower left and drops down
+// the gutter to its row. Outer lines turn last, so no two lines cross.
+const stacked = matchMedia("(max-width: 860px)");
+stacked.addEventListener("change", () => redraw());
+
+function drawStacked(defs, base, coreBox, total) {
+  const data = state.data;
+  const width = (n) => (n ? 1.5 + 7 * Math.sqrt(n / total) : 0);
+  state.width = width;
+  const top = coreBox.top - base.top;
+  const left = coreBox.left - base.left;
+  const cy = top + coreBox.height / 2;
+  const cx = left + coreBox.width / 2;
+  const inner = coreBox.width * 0.36;
+  const gutter = Math.max(8, outcomeList.getBoundingClientRect().left - base.left - 6);
+  const lane = (k, count) => 4 + (gutter - 8) * (count > 1 ? k / (count - 1) : 0.5);
+  const slots = (count, from, to) => Array.from({ length: count }, (_, k) => (count > 1 ? from + ((to - from) * k) / (count - 1) : (from + to) / 2));
+  const edge = left + coreBox.width * 0.12;
+
+  const sources = state.sources;
+  const inY = slots(sources.length, cy - coreBox.height * 0.08, cy - coreBox.height * 0.3);
+  sources.forEach((item, i) => {
+    const anchor = sourceList.querySelector(`[data-source="${CSS.escape(item.source)}"] .anchor`);
+    const a = point(anchor, "left");
+    const x = lane(i, sources.length);
+    const y = inY[i];
+    const r = Math.min(14, Math.abs(y - a.y) / 2);
+    const color = sourceMeta(item.source, item)[2];
+    const attrs = { "data-source": item.source };
+    const d = `M${a.x},${a.y} L${x + r},${a.y} Q${x},${a.y} ${x},${a.y + r} L${x},${y - r} Q${x},${y} ${x + r},${y} L${edge},${y} L${cx - inner},${y}`;
+    flow(defs, `s${i}`, attrs, d, a.x, cx - inner, item.total, width, color, "#94a3b8", "in");
+    dot(`s${i}`, item.total, color, attrs, total);
+  });
+
+  const outcomes = data.outcomes;
+  const outY = slots(outcomes.length, cy + coreBox.height * 0.3, cy + coreBox.height * 0.08);
+  outcomes.forEach((outcome, j) => {
+    const anchor = outcomeList.querySelector(`[data-outcome="${outcome.key}"] .anchor`);
+    const b = point(anchor, "left");
+    const x = lane(outcomes.length - 1 - j, outcomes.length);
+    const y = outY[j];
+    const r = Math.min(14, Math.abs(b.y - y) / 2);
+    const color = OUTCOMES[outcome.key][2];
+    const attrs = { "data-outcome": outcome.key };
+    const d = `M${cx - inner},${y} L${edge},${y} L${x + r},${y} Q${x},${y} ${x},${y + r} L${x},${b.y - r} Q${x},${b.y} ${x + r},${b.y} L${b.x},${b.y}`;
+    flow(defs, `o${j}`, attrs, d, cx - inner, b.x, outcome.count, width, color, outcome.count ? color : cssVar("--link"), "out");
+    dot(`o${j}`, outcome.count, color, attrs, total);
+  });
 }
 
 // Every few seconds one path lights up and a comet runs along it, cycling
@@ -401,6 +459,8 @@ for (const button of document.querySelectorAll("[data-window]")) {
     url.searchParams.set("window", state.window);
     history.replaceState(null, "", url);
     load();
+    feed.seen = new Set();
+    loadFeed();
   });
 }
 applyMotion();
@@ -538,10 +598,119 @@ async function poll() {
     if (events.reset || !state.data) return;
     launch("in", events.arrived);
     launch("out", events.settled);
-    if (events.arrived.length || events.settled.length) refreshSoon();
+    if (events.arrived.length || events.settled.length) {
+      refreshSoon();
+      feedSoon();
+    }
   } catch {
     // Keep the cursor; the next poll asks again.
   }
 }
 setInterval(poll, POLL_MS);
 poll();
+
+// Incoming alerts: the newest alerts, newest first, with what the system did
+// with each one so far. New rows flash in; the pause button freezes the list.
+const SEVERITY = {
+  critical: ["Crit", "#dc2626"],
+  high: ["High", "#ea580c"],
+  medium: ["Medium", "#a16207"],
+  low: ["Low", "#2563eb"],
+};
+const STATUS = {
+  contained: "บล็อกแล้ว",
+  needs_you: "รออนุมัติ",
+  declined: "คนปฏิเสธ",
+  action_failed: "ทำไม่สำเร็จ",
+  expired: "หมดอายุ",
+  policy_stopped: "Policy ไม่ให้ทำ",
+  no_action: "ไม่ต้องทำอะไร",
+  proposed_only: "เสนอ ไม่มีคำขอ",
+  ai_skipped: "AI ไม่จบ",
+  queued: "รอ AI",
+  not_picked: "ไม่ได้เข้าคิว",
+};
+const feedList = document.getElementById("af-feed-list");
+const feedSub = document.getElementById("af-feed-sub");
+const feedLive = document.getElementById("af-live");
+const pauseButton = document.getElementById("af-pause");
+const feed = { severity: "all", paused: false, seen: new Set(), timer: null, busy: false };
+
+function alertRow(item, fresh) {
+  const li = el("li", "af-alert" + (fresh ? " is-new" : ""));
+  const [, , srcColor, initials] = sourceMeta(item.source, {});
+  const [sevLabel, sevColor] = SEVERITY[item.severity] || SEVERITY.low;
+  const top = el("div", "af-alert-top");
+  const src = el("span", "src", initials);
+  src.style.background = srcColor;
+  src.title = item.source;
+  const sev = el("span", "sev", sevLabel);
+  sev.style.setProperty("--sev", sevColor);
+  const time = el("time", "", new Date(item.at).toLocaleTimeString("th-TH", { hour12: false }));
+  time.dateTime = item.at;
+  time.title = new Date(item.at).toLocaleString("th-TH");
+  top.append(src, sev, time);
+  const title = el("div", "af-alert-title", item.title);
+  title.title = item.title;
+  const foot = el("div", "af-alert-foot");
+  const name = SOURCES[item.source]?.[0] || item.source;
+  const status = el("span", "status", STATUS[item.outcome] || item.outcome);
+  status.style.setProperty("--tone", OUTCOMES[item.outcome]?.[2] || "#94a3b8");
+  status.title = OUTCOMES[item.outcome]?.[0] || "";
+  foot.append(el("span", "", name), el("code", "", item.alert_id), status);
+  li.append(top, title, foot);
+  return li;
+}
+
+async function loadFeed() {
+  if (feed.paused || feed.busy || document.hidden) return;
+  feed.busy = true;
+  try {
+    const query = new URLSearchParams({ window: state.window, severity: feed.severity });
+    const response = await fetch(new URL(`alert-flow/recent?${query}`, api), { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const first = feed.seen.size === 0;
+    const rows = data.items.map((item) => alertRow(item, !first && !feed.seen.has(item.id)));
+    feed.seen = new Set(data.items.map((item) => item.id));
+    if (!rows.length) rows.push(el("li", "af-feed-empty", "ยังไม่มี alert ในช่วงนี้"));
+    feedList.replaceChildren(...rows);
+    const shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
+    feedSub.textContent = `${fmt(shown)} รายการ ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
+    for (const button of document.querySelectorAll("[data-severity]")) {
+      const key = button.dataset.severity;
+      const n = key === "all" ? data.counts.all : data.counts[key];
+      button.title = `${fmt(n)} รายการ`;
+    }
+  } catch (error) {
+    feedSub.textContent = `โหลดรายการไม่ได้ (${error.message})`;
+  } finally {
+    feed.busy = false;
+  }
+}
+
+// Shortly after a poll brings new events, fetch the list again.
+function feedSoon() {
+  if (feed.timer) return;
+  feed.timer = setTimeout(() => { feed.timer = null; loadFeed(); }, 1500);
+}
+
+for (const button of document.querySelectorAll("[data-severity]")) {
+  button.addEventListener("click", () => {
+    feed.severity = button.dataset.severity;
+    for (const b of document.querySelectorAll("[data-severity]")) b.setAttribute("aria-pressed", String(b === button));
+    feed.seen = new Set();
+    loadFeed();
+  });
+}
+pauseButton.addEventListener("click", () => {
+  feed.paused = !feed.paused;
+  pauseButton.setAttribute("aria-pressed", String(feed.paused));
+  pauseButton.textContent = feed.paused ? "▶" : "❚❚";
+  pauseButton.title = feed.paused ? "เล่นรายการต่อ" : "หยุดรายการชั่วคราว";
+  feedLive.textContent = feed.paused ? "หยุดอยู่" : "สด";
+  feedLive.classList.toggle("is-paused", feed.paused);
+  if (!feed.paused) loadFeed();
+});
+setInterval(loadFeed, 30000);
+loadFeed();
