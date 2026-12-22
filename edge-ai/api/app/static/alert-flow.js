@@ -1,14 +1,15 @@
 "use strict";
 
 const SOURCES = {
-  wazuh: ["Wazuh", "Host EDR", "#2563eb", "WZ"],
-  suricata: ["Suricata", "Network IDS", "#ea580c", "SU"],
-  crowdsec: ["CrowdSec", "WAF และ IP reputation", "#7c3aed", "CS"],
-  falco: ["Falco", "Container runtime", "#0d9488", "FA"],
-  trivy: ["Trivy", "สแกนช่องโหว่ image", "#0891b2", "TR"],
-  yara: ["YARA", "สแกนมัลแวร์", "#be123c", "YA"],
-  nuclei: ["Nuclei", "สแกนเว็บ", "#4f46e5", "NU"],
-  semgrep: ["Semgrep", "สแกนโค้ด", "#15803d", "SG"],
+  // [name, what it does (shown under the name), colour, badge]
+  wazuh: ["Wazuh", "เฝ้าเครื่อง: ไฟล์ ล็อก การตั้งค่า", "#2563eb", "WZ"],
+  suricata: ["Suricata", "ตรวจทราฟฟิกเครือข่าย (IDS)", "#ea580c", "SU"],
+  crowdsec: ["CrowdSec", "WAF และแบน IP ที่โจมตี", "#7c3aed", "CS"],
+  falco: ["Falco", "เฝ้าพฤติกรรม container", "#0d9488", "FA"],
+  trivy: ["Trivy", "สแกนช่องโหว่ใน image", "#0891b2", "TR"],
+  yara: ["YARA", "สแกนไฟล์หามัลแวร์", "#be123c", "YA"],
+  nuclei: ["Nuclei", "สแกนช่องโหว่เว็บของเรา", "#4f46e5", "NU"],
+  semgrep: ["Semgrep", "สแกนช่องโหว่ในโค้ด", "#15803d", "SG"],
 };
 const OUTCOMES = {
   contained: ["บล็อกหรือหน่วงแล้ว", "ระบบดำเนินการจริง", "#16a34a"],
@@ -139,10 +140,12 @@ function render() {
     badge.style.background = color;
     const text = el("span");
     const strong = el("strong", "", name);
+    const desc = el("small", "source-desc", kind);
+    desc.title = kind;
     const small = el("small", "source-count", `${fmt(item.total)} เหตุการณ์`);
     small.dataset.base = small.textContent;
-    small.title = kind;
-    text.append(strong, small);
+    text.className = "source-text";
+    text.append(strong, desc, small);
     button.append(badge, text, el("span", "anchor"));
     button.setAttribute("aria-label", `${name} (${kind}) ${fmt(item.total)} เหตุการณ์`);
     bind(button, { type: "source", key: item.source });
