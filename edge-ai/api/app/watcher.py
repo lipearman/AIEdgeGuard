@@ -13,6 +13,7 @@ Notes:
 import asyncio
 import json
 import sys
+import time
 
 import redis.asyncio as aioredis
 
@@ -21,6 +22,7 @@ from app.integrations import crowdsec_client, db
 from app.tool_findings import KINDS
 
 STREAM = "edge:events"
+AUTO_COPY_EVERY = 300  # seconds between automatic representative copies
 
 
 async def publish_pending(r) -> int:
@@ -93,4 +95,27 @@ async def run() -> None:
             raise
         except Exception as exc:  # noqa: BLE001 — leave the durable outbox for the next tick
             sys.stderr.write(f"[watcher] queue publish failed (will retry): {exc}\n")
+        await auto_copy_due()
         await asyncio.sleep(interval)
+
+
+_last_copy = 0.0
+
+
+async def auto_copy_due(now=None) -> bool:
+    """Every AUTO_COPY_EVERY seconds, copy representative analyses to incidents
+    the AI did not finish. A failure waits for the next turn."""
+    global _last_copy
+    now = time.monotonic() if now is None else now
+    if _last_copy and now - _last_copy < AUTO_COPY_EVERY:
+        return False
+    _last_copy = now
+    try:
+        from app import reanalyze_cli
+
+        await reanalyze_cli.auto_copy()
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- the poller must survive
+        sys.stderr.write(f"[watcher] auto copy failed (next turn retries): {exc}\n")
+    return True

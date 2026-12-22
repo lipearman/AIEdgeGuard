@@ -114,6 +114,17 @@ class LostQueue(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({p["event_id"] for p in published}, {"recent-lost", "never-queued"})
         self.assertEqual(await db.recover_lost_queue(), (0, 0))
 
+class AutoCopy(unittest.IsolatedAsyncioTestCase):
+    async def test_runs_at_most_every_five_minutes_and_survives_errors(self):
+        from app import reanalyze_cli, watcher
+
+        copy = AsyncMock(side_effect=[RuntimeError("db down"), 3])
+        with patch.object(watcher, "_last_copy", 0.0), patch.object(reanalyze_cli, "auto_copy", copy):
+            self.assertTrue(await watcher.auto_copy_due(1000.0))   # error swallowed
+            self.assertFalse(await watcher.auto_copy_due(1000.0 + watcher.AUTO_COPY_EVERY - 1))
+            self.assertTrue(await watcher.auto_copy_due(1000.0 + watcher.AUTO_COPY_EVERY))
+        self.assertEqual(copy.await_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
