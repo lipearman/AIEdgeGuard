@@ -424,6 +424,11 @@ r["aes-agent-os"] = {
 # CrowdSec middleware with AppSec off. IP reputation / bans still apply.
 BINARY_APIS = {"4566", "8888", "8200", "8766"}
 import copy
+# Live mode keeps "not banned" for an IP in its cache; the default 60 s let a
+# scanner banned mid-scan go on for almost a minute (measured 58 s on
+# 2026-12-22). 10 s costs one LAPI query per IP per 10 s.
+for _cfg in m["crowdsec"]["plugin"].values():
+    _cfg["defaultDecisionSeconds"] = 10
 m["crowdsec-no-appsec"] = copy.deepcopy(m["crowdsec"])
 for _cfg in m["crowdsec-no-appsec"]["plugin"].values():
     _cfg["crowdsecAppsecEnabled"] = False
