@@ -58,6 +58,13 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertEqual(d.verdict, "deny")
 
+    def test_office_public_ip_needs_a_human(self):
+        d = self.evaluate(source_ip="183.89.75.88")
+        self.assertEqual(d.verdict, "pending_approval")
+        self.assertIn("protected range", d.reason)
+        # The neighbouring address is not ours and stays automatic.
+        self.assertEqual(self.evaluate(source_ip="183.89.75.89").verdict, "approve")
+
     def test_invalid_source_is_never_approved(self):
         self.assertEqual(self.evaluate(source_ip="bad-ip").verdict, "pending_approval")
 
