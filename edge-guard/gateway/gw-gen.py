@@ -455,17 +455,14 @@ for port, host in LOCAL_RELAYS.items():
         "service": "llm-relay",
     }
 # ---- routes added by hand on the live gateway ---------------------------
-# paperless (Funnel :443, Coolify service paperless-demo) and n8n (port 5678,
-# Coolify app n8n) got their entrypoint, router and service straight in the
-# live config when they moved to this server, without CrowdSec. This script
+# n8n (port 5678, Coolify app n8n) got its entrypoint, router and service
+# straight in the live config when it moved to this server, without CrowdSec.
+# (paperless had hand-added routes too; it was removed on 2026-12-23.) This script
 # does not build them (rule and service stay as they are live); it only makes
 # them pass CrowdSec, the throttle and the rate limit like every other route.
 # n8n has AppSec off: its editor posts workflows (JS code, SQL, shell commands,
 # HTML) and the CRS rules block those. IP reputation / bans still apply.
 HAND_ADDED = {
-    "aes-paperless-entry": pub,
-    "aes-paperless": pub,
-    "aes-paperless-gpt": pub,
     "local5678": pub_binary,
 }
 HAND_ADDED_DIRECT_EPS = {"local5678"}  # published on all interfaces, no trusted X-Forwarded-For
@@ -493,11 +490,6 @@ if "n8n" in s:
         "middlewares": pub_binary + ["aes-n8n-telegram-only", "aes-n8n-webhook-strip"],
         "service": "n8n",
     }
-# paperless (Coolify service paperless-demo, compose service "gateway") is reached by its
-# alias on network aiedge-apps, not by a host port: a published port is a way around
-# this gateway (it was 0.0.0.0:18201 until 2026-12-08).
-if "paperless-gateway" in s:
-    s["paperless-gateway"]["loadBalancer"]["servers"] = [{"url": "http://paperless-gateway:8080"}]
 cfg["tcp"] = {
     "routers": {"gitea-ssh-2322": {"entryPoints": ["tcp2322"], "rule": "HostSNI(`*`)", "service": "gitea-ssh-2322"}},
     "services": {"gitea-ssh-2322": {"loadBalancer": {"servers": [{"address": "100.99.80.84:2322"}]}}},

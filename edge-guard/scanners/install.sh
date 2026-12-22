@@ -26,8 +26,6 @@ docker run -d --name aiedge-yara --user 0:0 --restart unless-stopped --network n
   --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges --log-opt max-size=2m --log-opt max-file=2 \
   -e EDGEGUARD_FINDINGS=/findings -v "$SPOOL/findings:/findings" -v "$B/yara-rules:/rules:ro" \
   -v ~/aiedge-apps/sarentour/uploads:/watch/sarentour:ro \
-  -v ~/aiedge-apps/paperless/consume:/watch/paperless-consume:ro \
-  -v cyuthd6carqivp0mk6bkjllt_media:/watch/paperless:ro \
   -v ai-helpdesk-uploads:/watch/ai-helpdesk:ro \
   -v erpnext_sites:/watch/erpnext:ro aiedge-yara >/dev/null
 
