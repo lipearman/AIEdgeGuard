@@ -16,6 +16,10 @@ on one answer. Instead:
 - `copy` gives every skipped incident the newest model analysis of its pattern,
   recording which incident it came from. Run it once the representatives are done.
 
+The watcher also runs the copy by itself every few minutes (`auto_copy`), so a
+bad answer or a timeout no longer waits for a person. It leaves alone the tool
+findings skipped by the daily limit: the watcher gives those a fresh turn.
+
 No approval request is created: every incident here already has a decision row,
 and the decision loop only handles incidents without one. Nothing is blocked.
 """
@@ -91,7 +95,11 @@ async def requeue(groups: int, by: str) -> None:
     print(f"Queued {count} representatives for analysis. Run `copy` once they are done.")
 
 
-async def copy(by: str) -> None:
+async def copy_skipped(by: str, via: str = "cli", keep_daily_limit: tuple = ()) -> tuple[int, str]:
+    """Copy the pattern's model analysis to its skipped incidents.
+
+    Incidents of the sources in keep_daily_limit that were skipped by the daily
+    limit are left for requeue_skipped. Returns (count, batch)."""
     batch = f"copied-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
     async with await db._connect() as conn:
         cur = await conn.execute(f"""
@@ -108,10 +116,31 @@ async def copy(by: str) -> None:
                    analyzed_at = now()
               FROM src
              WHERE (i.source, i.kind, i.reason, i.source_ip) = (src.source, src.kind, src.reason, src.source_ip)
-               AND i.{EXECUTION} IN {SKIPPED}""", (batch,))
+               AND i.{EXECUTION} IN {SKIPPED}
+               AND NOT (i.{EXECUTION} = 'skipped_daily_limit' AND i.source = ANY(%s))""",
+            (batch, list(keep_daily_limit)))
         count = cur.rowcount
         await conn.commit()
-    await identity.audit("reanalyze_copy", by, via="cli", batch=batch, count=count)
+    if count or via == "cli":
+        await identity.audit("reanalyze_copy", by, via=via, batch=batch, count=count)
+    return count, batch
+
+
+async def auto_copy() -> int:
+    """Run by the watcher: no person needed for a bad answer or a timeout."""
+    from app.tool_findings import KINDS
+
+    count, batch = await copy_skipped(AUTO_BY, via="watcher", keep_daily_limit=tuple(KINDS))
+    if count:
+        sys.stderr.write(f"[watcher] copied representative analyses to {count} incidents ({batch})\n")
+    return count
+
+
+AUTO_BY = "system (auto copy)"
+
+
+async def copy(by: str) -> None:
+    count, batch = await copy_skipped(by)
     print(f"Copied analyses to {count} incidents. Undo: python -m app.reanalyze_cli uncopy {batch} --by <name>")
 
 

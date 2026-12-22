@@ -112,5 +112,28 @@ class Reanalyze(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.state())["burst-1"][0]["execution_provenance"]["execution"], "skipped_daily_limit")
 
 
+    async def test_auto_copy_fills_bad_answers_but_leaves_tool_daily_limit_for_requeue(self):
+        async with await db._connect() as conn:
+            for alert_id, source, why in (("tool-limit", "trivy", "skipped_daily_limit"), ("tool-bad", "trivy", "invalid_answer"),
+                                          ("tool-model", "trivy", None)):
+                analysis = modelled("CVE") if why is None else skipped(why)
+                await conn.execute(
+                    """INSERT INTO incidents(alert_id,source,kind,severity,reason,source_ip,event,created_at,queued_at,analysis,analyzed_at)
+                       VALUES (%s,%s,'cve','high','CVE-1','', '{}',%s,%s,%s,%s)""",
+                    (alert_id, source, NOW, NOW, json.dumps(analysis), NOW))
+            await conn.commit()
+        self.assertEqual(await reanalyze_cli.auto_copy(), 2)  # tool-bad and known-skipped
+        after = await self.state()
+        self.assertEqual(after["tool-bad"][0]["execution_provenance"]["execution"], "copied_from_representative")
+        self.assertEqual(after["known-skipped"][0]["execution_provenance"]["execution"], "copied_from_representative")
+        self.assertEqual(after["tool-limit"][0]["execution_provenance"]["execution"], "skipped_daily_limit")
+        self.assertEqual(after["burst-1"][0]["execution_provenance"]["execution"], "skipped_daily_limit")  # no representative yet
+        self.assertEqual(await reanalyze_cli.auto_copy(), 0)
+        async with await db._connect() as conn:
+            rows = await (await conn.execute(
+                "SELECT username, detail->>'via' FROM edgeguard_auth_audit WHERE event='reanalyze_copy'")).fetchall()
+        self.assertEqual(rows, [(reanalyze_cli.AUTO_BY, "watcher")])  # an empty run leaves no audit row
+
+
 if __name__ == "__main__":
     unittest.main()
