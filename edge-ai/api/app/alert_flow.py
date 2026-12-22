@@ -7,7 +7,7 @@ the response request linked to it (if any), otherwise from the AI analysis state
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Query, Response
 
 from app.integrations import db
 
@@ -30,11 +30,12 @@ OUTCOMES = (
     "not_picked",      # never queued for the AI
 )
 
-FLOW_SQL = """
+# {inc_where} is one of the constant filters below, never user input.
+_FLOW_TEMPLATE = """
 WITH inc AS (
     SELECT id, alert_id, source, created_at, analysis, queued_at
       FROM incidents
-     WHERE %(start)s::timestamptz IS NULL OR created_at >= %(start)s
+     WHERE {inc_where}
 ),
 dec AS (
     SELECT DISTINCT ON (incident_alert_id) incident_alert_id, outcome
@@ -77,6 +78,36 @@ SELECT inc.source,
   FROM inc LEFT JOIN dec ON dec.incident_alert_id = inc.alert_id
  GROUP BY 1, 2
 """
+IN_WINDOW = "%(start)s::timestamptz IS NULL OR created_at >= %(start)s"
+FLOW_SQL = _FLOW_TEMPLATE.format(inc_where=IN_WINDOW)
+
+# Live dots: what changed between two polls. A cursor is the newest incident id,
+# the newest decision id and the database clock at the previous poll.
+CURSOR_SQL = """
+SELECT now(),
+       (SELECT COALESCE(max(id), 0) FROM incidents),
+       (SELECT COALESCE(max(id), 0) FROM decisions)
+"""
+ARRIVED_SQL = """
+SELECT source, count(*) FROM incidents
+ WHERE id > %(i0)s AND id <= %(i1)s
+   AND (%(start)s::timestamptz IS NULL OR created_at >= %(start)s)
+ GROUP BY 1
+"""
+# Incidents that reached an outcome since the last poll: the AI finished, a
+# request was recorded, or a request was carried out. Each is counted once, at
+# the outcome it holds now, exactly as the totals count it.
+SETTLED_SQL = _FLOW_TEMPLATE.format(inc_where="""id IN (
+        SELECT id FROM incidents WHERE analyzed_at > %(t0)s AND analyzed_at <= %(t1)s
+        UNION
+        SELECT i.id FROM decisions d JOIN incidents i ON i.alert_id = d.incident_alert_id
+         WHERE d.action <> 'none'
+           AND ((d.id > %(d0)s AND d.id <= %(d1)s)
+                OR (d.executed_at > %(t0)s AND d.executed_at <= %(t1)s)))
+       AND (""" + IN_WINDOW + ")")
+# After a longer gap (a hidden tab, a lost connection) start again from now
+# rather than send a burst of old changes.
+STALE_AFTER = timedelta(minutes=5)
 
 EXTRAS_SQL = """
 SELECT
@@ -125,6 +156,19 @@ def shape(rows, extras, window, start, now):
     }
 
 
+def shape_events(cursor, arrived, settled, reset):
+    now, incident_id, decision_id = cursor
+    outcomes: dict[str, int] = {}
+    for _source, outcome, count, _first in settled:
+        outcomes[outcome] = outcomes.get(outcome, 0) + count
+    return {
+        "cursor": {"i": incident_id, "d": decision_id, "t": now},
+        "reset": reset,
+        "arrived": [{"source": s, "n": n} for s, n in sorted(arrived, key=lambda r: (-r[1], r[0]))],
+        "settled": [{"outcome": k, "n": outcomes[k]} for k in OUTCOMES if outcomes.get(k)],
+    }
+
+
 @router.get("")
 async def alert_flow(response: Response, window: Window = "24h"):
     response.headers["Cache-Control"] = "no-store"
@@ -140,3 +184,38 @@ async def alert_flow(response: Response, window: Window = "24h"):
             await cur.execute(EXTRAS_SQL, {"start": start})
             extras = await cur.fetchone()
     return shape(rows, extras, window, start, now)
+
+
+@router.get("/events")
+async def alert_flow_events(
+    response: Response,
+    window: Window = "24h",
+    i: int | None = Query(None, ge=0),
+    d: int | None = Query(None, ge=0),
+    t: datetime | None = None,
+):
+    """Changes since the cursor of the previous call. Without a cursor, or after
+    a long gap, it returns only a fresh cursor. Counts only, no addresses."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    async with await db._connect() as conn:
+        await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        async with conn.cursor() as cur:
+            await cur.execute(CURSOR_SQL)
+            cursor = await cur.fetchone()
+            now, i1, d1 = cursor
+            usable = (
+                i is not None and d is not None and t is not None and t.tzinfo is not None
+                and i <= i1 and d <= d1 and now - STALE_AFTER <= t <= now
+            )
+            if not usable:
+                return shape_events(cursor, [], [], True)
+            span = WINDOWS[window]
+            start = now - span if span else None
+            await cur.execute(ARRIVED_SQL, {"i0": i, "i1": i1, "start": start})
+            arrived = await cur.fetchall()
+            await cur.execute(
+                SETTLED_SQL, {"t0": t, "t1": now, "d0": d, "d1": d1, "start": start}
+            )
+            settled = await cur.fetchall()
+    return shape_events(cursor, arrived, settled, False)

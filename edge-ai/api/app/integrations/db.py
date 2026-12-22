@@ -40,6 +40,8 @@ ALTER TABLE incidents ADD COLUMN IF NOT EXISTS event_time_state text NOT NULL DE
 CREATE INDEX IF NOT EXISTS incidents_effective_time ON incidents(COALESCE(event_observed_at,created_at));
 CREATE INDEX IF NOT EXISTS incidents_time_pending ON incidents(id) WHERE event_time_state='not_indexed';
 ALTER TABLE incidents ADD COLUMN IF NOT EXISTS queued_at timestamptz;
+-- Alert Flow live dots look up incidents the AI finished since the last poll.
+CREATE INDEX IF NOT EXISTS incidents_analyzed_at ON incidents(analyzed_at);
 CREATE TABLE IF NOT EXISTS campaigns (
     id            serial PRIMARY KEY,
     title         text NOT NULL,

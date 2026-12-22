@@ -61,6 +61,9 @@ const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyV
 
 const stage = document.getElementById("af-stage");
 const links = document.getElementById("af-links");
+// Live dots fly in their own layer, which draw() puts back after each redraw.
+const liveLayer = document.createElementNS(svgNS, "g");
+liveLayer.setAttribute("class", "live");
 const sourceList = document.getElementById("af-sources");
 const outcomeList = document.getElementById("af-outcomes");
 const totalEl = document.getElementById("af-total");
@@ -212,7 +215,7 @@ function flow(defs, key, attrs, d, x1, x2, n, width, color, bandColor, toward) {
 function dot(key, n, color, attrs, total) {
   if (!motionOn() || !n) return;
   const duration = 7 - 3 * Math.min(1, Math.sqrt(n / Math.max(total, 1)));
-  const c = svg("circle", { r: "2.3", fill: color, class: "dot", ...attrs });
+  const c = svg("circle", { r: "1.8", fill: color, class: "dot", ...attrs });
   const move = svg("animateMotion", {
     dur: `${duration.toFixed(2)}s`, begin: `-${(Math.random() * duration).toFixed(2)}s`, repeatCount: "indefinite",
   }, c);
@@ -275,6 +278,7 @@ function draw() {
     flow(defs, `o${j}`, attrs, d, cx + inner, b.x, outcome.count, width, color, outcome.count ? color : cssVar("--link"), "out");
     dot(`o${j}`, outcome.count, color, attrs, total);
   });
+  links.append(liveLayer);
 }
 
 // Every few seconds one path lights up and a comet runs along it, cycling
@@ -365,14 +369,21 @@ function applyFocus() {
   totalEl.textContent = focus?.type === "source" ? fmt(byKey[focus.key]?.total) : fmt(data.total);
 }
 
+function showStatus() {
+  const live = state.live ? ` · สด ${state.live.toLocaleTimeString("th-TH")}` : "";
+  statusEl.textContent = `${WINDOW_TEXT[state.window]} · อัปเดต ${state.loaded.toLocaleTimeString("th-TH")}${live}`;
+}
+
 async function load() {
   statusEl.classList.remove("err");
+  state.lastLoad = Date.now();
   try {
     const response = await fetch(new URL(`alert-flow?window=${state.window}`, api), { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     state.data = await response.json();
     render();
-    statusEl.textContent = `${WINDOW_TEXT[state.window]} · อัปเดต ${new Date().toLocaleTimeString("th-TH")}`;
+    state.loaded = new Date();
+    showStatus();
   } catch (error) {
     statusEl.classList.add("err");
     statusEl.textContent = `โหลดข้อมูลไม่ได้ (${error.message})`;
@@ -414,3 +425,123 @@ let resizeTimer;
 new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 120); }).observe(stage);
 setInterval(() => { if (!document.hidden) load(); }, 60000);
 load();
+
+// Live dots. Every few seconds the page asks what changed since its last
+// question: incidents that arrived (a dot from the sensor into the engine) and
+// incidents that reached an outcome (a dot from the engine to that outcome).
+// The faint looping dots stay underneath as background.
+const POLL_MS = 4000;
+const MAX_DOTS = 24;      // per poll, so a burst cannot flood the page
+const PER_GROUP = 4;      // dots for one sensor or one outcome in one poll
+const flying = [];
+
+function livePath(kind, key) {
+  const attr = kind === "in" ? "data-source" : "data-outcome";
+  let path = links.querySelector(`path.line[${attr}="${CSS.escape(key)}"]`);
+  // Sensors beyond the top few share the "+N other sources" line.
+  if (!path && kind === "in" && state.sources?.some((s) => s.source === "__more" && s.members.includes(key))) {
+    path = links.querySelector('path.line[data-source="__more"]');
+  }
+  return path;
+}
+
+function launch(kind, groups) {
+  if (!motionOn() || !groups.length) return;
+  // If frames are not being drawn (a background window), do not pile dots up.
+  let budget = Math.min(MAX_DOTS, 3 * MAX_DOTS - flying.length);
+  for (const group of groups) {
+    const key = kind === "in" ? group.source : group.outcome;
+    const color = kind === "in" ? sourceMeta(key, {})[2] : OUTCOMES[key]?.[2];
+    if (!color || !livePath(kind, key)) continue;
+    const dots = Math.min(group.n, PER_GROUP, budget);
+    if (dots <= 0) break;
+    budget -= dots;
+    for (let k = 0; k < dots; k++) {
+      const c = svg("circle", { r: "3.4", fill: color, class: "live-dot", style: `color:${color};display:none` }, liveLayer);
+      let label = null;
+      if (k === 0 && group.n > dots) {
+        label = svg("text", { class: "live-label", fill: color, style: "display:none" }, liveLayer);
+        label.textContent = `×${fmt(group.n)}`;
+      }
+      // Spread a poll's dots over the time until the next poll.
+      flying.push({ kind, key, c, label, start: performance.now() + (Math.random() * POLL_MS * 0.8), dur: 2200 });
+    }
+    if (budget <= 0) break;
+  }
+  if (flying.length) requestAnimationFrame(fly);
+}
+
+function arrive(dot) {
+  const target = dot.kind === "in"
+    ? document.querySelector(".af-core")
+    : outcomeList.querySelector(`[data-outcome="${CSS.escape(dot.key)}"]`);
+  if (!target) return;
+  target.classList.remove("af-hit");
+  void target.offsetWidth; // restart the pulse
+  target.classList.add("af-hit");
+  clearTimeout(target.hitTimer);
+  target.hitTimer = setTimeout(() => target.classList.remove("af-hit"), 700);
+}
+
+function fly(now) {
+  for (let k = flying.length - 1; k >= 0; k--) {
+    const dot = flying[k];
+    const path = livePath(dot.kind, dot.key);
+    const t = (now - dot.start) / dot.dur;
+    if (!path || t >= 1) {
+      if (path) arrive(dot);
+      dot.c.remove();
+      dot.label?.remove();
+      flying.splice(k, 1);
+      continue;
+    }
+    const visible = t >= 0;
+    dot.c.style.display = visible ? "" : "none";
+    if (dot.label) dot.label.style.display = visible ? "" : "none";
+    if (!visible) continue;
+    const eased = t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+    const p = path.getPointAtLength(eased * path.getTotalLength());
+    dot.c.setAttribute("cx", p.x);
+    dot.c.setAttribute("cy", p.y);
+    dot.c.toggleAttribute("data-dim", path.hasAttribute("data-dim"));
+    if (dot.label) {
+      dot.label.setAttribute("x", p.x + 6);
+      dot.label.setAttribute("y", p.y - 6);
+    }
+  }
+  if (flying.length) requestAnimationFrame(fly);
+}
+
+// Numbers follow the dots: once some have landed, fetch the totals again,
+// at most every 10 seconds.
+function refreshSoon() {
+  if (state.refreshTimer) return;
+  const wait = Math.max(3000, 10000 - (Date.now() - (state.lastLoad || 0)));
+  state.refreshTimer = setTimeout(() => { state.refreshTimer = null; load(); }, wait);
+}
+
+async function poll() {
+  if (document.hidden) return;
+  const query = new URLSearchParams({ window: state.window });
+  if (state.cursor) {
+    query.set("i", state.cursor.i);
+    query.set("d", state.cursor.d);
+    query.set("t", state.cursor.t);
+  }
+  try {
+    const response = await fetch(new URL(`alert-flow/events?${query}`, api), { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) return;
+    const events = await response.json();
+    state.cursor = events.cursor;
+    state.live = new Date();
+    if (state.loaded) showStatus();
+    if (events.reset || !state.data) return;
+    launch("in", events.arrived);
+    launch("out", events.settled);
+    if (events.arrived.length || events.settled.length) refreshSoon();
+  } catch {
+    // Keep the cursor; the next poll asks again.
+  }
+}
+setInterval(poll, POLL_MS);
+poll();
