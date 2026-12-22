@@ -122,6 +122,9 @@ def main():
         software("CrowdSec", image_version("aiedge-gateway-crowdsec-1", ["cscli", "version"]), "crowdsecurity/crowdsec"),
         software("Suricata", image_version("aiedge-suricata", ["suricata", "-V"]), "OISF/suricata"),
         software("Wazuh manager", image_version("aiedge-wazuh-manager", ["/var/ossec/bin/wazuh-control", "info"]), "wazuh/wazuh"),
+        # The agent on this host is an apt package (Wazuh's 4.x repository since 2026-12-22).
+        software("Wazuh agent (เครื่องนี้)", ver(run("dpkg-query", "-W", "-f", "${Version}", "wazuh-agent", timeout=30)),
+                 "wazuh/wazuh", "sudo apt upgrade"),
         software("Falco", image_version("aiedge-falco", ["falco", "--version"], r"Falco version: (\S+)"), "falcosecurity/falco"),
         rules_age("Suricata กฎ (ET Open)", "aiedge-suricata", "/var/lib/suricata/rules/suricata.rules",
                   "docker exec aiedge-suricata suricata-update"),
