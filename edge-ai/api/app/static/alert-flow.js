@@ -874,48 +874,82 @@ function countryName(code) {
   }
 }
 
-// The AI's reasoning in Thai and in English. New analyses carry both; an
-// older one is translated once when opened (a logged-in person only, since it
-// spends an LLM call) and the translation is kept for everyone after.
-function reasoningBlock(alertId, analysis) {
-  const box = el("div", "af-reasoning");
-  const thai = el("div", "af-lang");
-  thai.append(el("span", "af-lang-tag", "ไทย"));
-  const english = el("div", "af-lang");
-  english.append(el("span", "af-lang-tag", "English"), el("p", "", analysis.reasoning));
-  english.lang = "en";
-  box.append(thai, english);
-  if (analysis.reasoning_th) {
-    thai.append(el("p", "", analysis.reasoning_th));
-    return box;
-  }
-  const note = el("p", "af-muted", "กำลังแปลเป็นภาษาไทย…");
-  thai.append(note);
-  translate(alertId).then((text) => {
-    analysis.reasoning_th = text;
-    note.replaceWith(el("p", "", text));
-  }).catch((error) => {
-    note.textContent = error.message;
+// The AI's reasoning and its remediation steps, in Thai or English (a tab,
+// remembered). New analyses carry both languages; for an older one the
+// missing parts are written once when it is opened (a logged-in person only,
+// since it spends an LLM call) and kept for everyone after.
+const LANGS = { th: "ไทย", en: "English" };
+function aiText(alertId, analysis) {
+  const box = el("div", "af-ai-text");
+  const tabs = el("div", "af-lang-tabs");
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "ภาษา");
+  const pane = el("div", "af-lang-pane");
+  pane.setAttribute("role", "tabpanel");
+  let lang = localStorage.getItem("af-lang") === "en" ? "en" : "th";
+  let status = "";
+  const buttons = Object.entries(LANGS).map(([key, label]) => {
+    const b = el("button", "", label);
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.addEventListener("click", () => { lang = key; localStorage.setItem("af-lang", key); paint(); });
+    return [key, b];
   });
+  tabs.append(...buttons.map(([, b]) => b));
+  function paint() {
+    for (const [key, b] of buttons) b.setAttribute("aria-selected", String(key === lang));
+    const th = lang === "th";
+    const reasoning = th ? analysis.reasoning_th : analysis.reasoning;
+    const fix = (th ? analysis.remediation_th : analysis.remediation) || [];
+    pane.lang = lang;
+    pane.replaceChildren(
+      el("h4", "", th ? "เหตุผล" : "Reasoning"),
+      reasoning ? el("p", "", reasoning) : el("p", "af-muted", status || "—"),
+      el("h4", "", th ? "คำแนะนำในการแก้ไข" : "How to fix"),
+    );
+    if (fix.length) {
+      const ol = el("ol", "af-fix");
+      for (const step of fix) ol.append(el("li", "", step));
+      pane.append(ol);
+    } else {
+      pane.append(el("p", "af-muted", status || "—"));
+    }
+    pane.append(el("p", "af-fix-note", th
+      ? "คำแนะนำนี้ AI เขียนจากหลักฐานใน alert · ระบบไม่ได้ทำตามให้อัตโนมัติ ตรวจสอบก่อนลงมือ"
+      : "Written by the AI from the alert's evidence. Nothing here runs automatically; check before acting."));
+  }
+  box.append(tabs, pane);
+  const missing = !analysis.reasoning_th || !analysis.remediation?.length || !analysis.remediation_th?.length;
+  if (missing) {
+    status = "กำลังให้ AI เขียน…";
+    explain(alertId).then((got) => {
+      Object.assign(analysis, got);
+      status = "";
+    }).catch((error) => {
+      status = error.message;
+    }).finally(paint);
+  }
+  paint();
   return box;
 }
 
-async function translate(alertId) {
+async function explain(alertId) {
   const headers = { "X-EdgeGuard-Request": "1" };
   const key = sessionStorage.getItem("opkey");
   if (key && key !== "@session") headers["X-Operation-Key"] = key;
   let response;
   try {
-    response = await fetch(new URL(`alert-flow/incident/${encodeURIComponent(alertId)}/translate`, api), {
+    response = await fetch(new URL(`alert-flow/incident/${encodeURIComponent(alertId)}/explain`, api), {
       method: "POST", headers, credentials: "same-origin", signal: AbortSignal.timeout(120000),
     });
   } catch {
-    throw new Error("แปลไม่สำเร็จ (เชื่อมต่อไม่ได้หรือใช้เวลานานเกินไป)");
+    throw new Error("AI เขียนไม่สำเร็จ (เชื่อมต่อไม่ได้หรือใช้เวลานานเกินไป)");
   }
-  if (response.status === 401 || response.status === 403) throw new Error("ยังไม่มีคำแปลภาษาไทย · เข้าสู่ระบบที่ Dashboard ก่อน แล้วเปิดรายการนี้อีกครั้งเพื่อให้ AI แปล");
-  if (response.status === 429) throw new Error("ยังไม่มีคำแปลภาษาไทย · โควตา LLM ของวันนี้หมดแล้ว");
-  if (!response.ok) throw new Error(`แปลไม่สำเร็จ (HTTP ${response.status}) · ลองเปิดใหม่ภายหลัง`);
-  return (await response.json()).reasoning_th;
+  if (response.status === 401 || response.status === 403) throw new Error("ยังไม่มี · เข้าสู่ระบบที่ Dashboard ก่อน แล้วเปิดรายการนี้อีกครั้งเพื่อให้ AI เขียน");
+  if (response.status === 429) throw new Error("ยังไม่มี · โควตา LLM ของวันนี้หมดแล้ว");
+  if (!response.ok) throw new Error(`AI เขียนไม่สำเร็จ (HTTP ${response.status}) · ลองเปิดใหม่ภายหลัง`);
+  const data = await response.json();
+  return { reasoning_th: data.reasoning_th, remediation: data.remediation, remediation_th: data.remediation_th };
 }
 
 // CVEs named in the alert, with what is known here: CISA's known-exploited
@@ -1014,7 +1048,7 @@ function renderDetail(data) {
       ["ให้คนตรวจ", analysis.needs_human_review ? "ใช่" : ""],
       ["ที่มาของผล", how + copied],
     ])];
-    if (analysis.reasoning) children.push(reasoningBlock(data.alert_id, analysis));
+    if (analysis.reasoning) children.push(aiText(data.alert_id, analysis));
     parts.push(section("ผลวิเคราะห์ของ AI", ...children));
   } else {
     parts.push(section("ผลวิเคราะห์ของ AI", el("p", "af-muted", data.queued_at ? "อยู่ในคิว รอ AI วิเคราะห์" : "ยังไม่ได้ส่งให้ AI")));

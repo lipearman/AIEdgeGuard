@@ -144,7 +144,17 @@ class Recent(unittest.TestCase):
         from app.agents import analysis
         self.assertIn("reasoning_th", analysis.SYSTEM_PROMPT)
         self.assertEqual(analysis.AnalysisResult.model_fields["reasoning_th"].default, "")
-        self.assertIn("analysis->>'reasoning' = %(reasoning)s", alert_flow.TRANSLATE_WRITE_SQL)
+        self.assertIn("remediation_th", analysis.SYSTEM_PROMPT)
+        self.assertIn("analysis->>'reasoning' = %(reasoning)s", alert_flow.EXPLAIN_WRITE_SQL)
+        result = analysis.AnalysisResult.model_validate({
+            "attack_type": "x", "severity": "low", "confidence": 0.5, "reasoning": "r",
+            "needs_human_review": False, "recommended_action": {"action_type": "none"},
+            "remediation": "1. Patch PHP\n2) Tune rule 932235\n\n- Check host",
+        })
+        self.assertEqual(result.remediation, ["Patch PHP", "Tune rule 932235", "Check host"])
+        self.assertEqual(result.remediation_th, [])
+        self.assertEqual(analysis.steps(["a"] * 9), ["a"] * 5)
+        self.assertEqual(analysis.steps(None), [])
 
     def test_recent_filters_by_source_and_outcome(self):
         self.assertIn("source = ANY(%(sources)s)", alert_flow.RECENT_SQL)
