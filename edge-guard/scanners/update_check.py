@@ -116,6 +116,27 @@ def os_packages():
             "state": "update" if names else "ok", "note": note}
 
 
+def office_ip():
+    """The office's public IP is in the policy's protected_ranges (no automatic
+    blocks). It is an ISP address: warn when it changes."""
+    name = "IP ออฟฟิศใน protected_ranges"
+    try:
+        request = urllib.request.Request("https://api.ipify.org", headers={"User-Agent": "edgeguard-update-check"})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            ip = response.read(64).decode().strip()
+    except Exception as exc:
+        return {"name": name, "kind": "config", "state": "unknown", "current": "?", "latest": "",
+                "note": f"หา IP สาธารณะไม่ได้ ({type(exc).__name__})"}
+    policy = run("docker", "exec", "api-kdz0ri6ufzyyfkqxpwgwz1h1", "cat", "app/policy.yaml", timeout=30)
+    if not policy:
+        return {"name": name, "kind": "config", "state": "unknown", "current": ip, "latest": "",
+                "note": "อ่าน policy ไม่ได้"}
+    listed = f"- {ip}/32" in policy
+    return {"name": name, "kind": "config", "current": ip, "latest": "",
+            "state": "ok" if listed else "update",
+            "note": "" if listed else "IP สาธารณะเปลี่ยน: แก้ protected_ranges ใน policy.yaml"}
+
+
 def main():
     items = [
         software("Traefik (gateway)", image_version("aiedge-primary-gateway", ["traefik", "version"]), "traefik/traefik"),
@@ -130,6 +151,7 @@ def main():
                   "docker exec aiedge-suricata suricata-update"),
         crowdsec_hub(),
         os_packages(),
+        office_ip(),
     ]
     # Trivy's database and the YARA rules refresh themselves every day.
     result = {"checked_at": now(), "items": items,

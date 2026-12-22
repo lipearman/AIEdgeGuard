@@ -60,3 +60,8 @@ protected_ranges: # NEVER auto-blocked — human approval only
   - ::1/128
   - fc00::/7
   - fe80::/10
+  # The office's public IP (also the server's egress, used by the weekly
+  # Nuclei self-scan). A WAF false positive from staff must not block the whole
+  # office. Checked daily by edge-guard/scanners/update_check.py, which warns if
+  # the public IP no longer matches (it is an ISP address and may change).
+  - 183.89.75.88/32
