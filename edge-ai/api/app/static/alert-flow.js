@@ -42,6 +42,25 @@ function applyMotion() {
   motionButton.title = "ค่าเริ่มต้นคือเปิด กดเพื่อสลับ";
 }
 
+// Light or dark: follows the system until the button picks one, which is
+// remembered in this browser. alert-flow-theme.js sets it before first paint.
+const themeButton = document.getElementById("af-theme");
+const darkSystem = matchMedia("(prefers-color-scheme: dark)");
+function theme() {
+  const chosen = localStorage.getItem("af-theme");
+  return chosen === "dark" || chosen === "light" ? chosen : darkSystem.matches ? "dark" : "light";
+}
+function applyTheme() {
+  const dark = theme() === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0e131b" : "#f6f7f9");
+  themeButton.setAttribute("aria-pressed", String(dark));
+  themeButton.textContent = `โหมด: ${dark ? "มืด" : "สว่าง"}`;
+  themeButton.setAttribute("aria-label", `${themeButton.textContent} กดเพื่อสลับ`);
+  themeButton.title = "ค่าเริ่มต้นตามระบบ กดเพื่อสลับมืด/สว่าง";
+}
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
 const stage = document.getElementById("af-stage");
 const links = document.getElementById("af-links");
 const sourceList = document.getElementById("af-sources");
@@ -185,7 +204,7 @@ function flow(defs, key, attrs, d, x1, x2, n, width, color, bandColor, toward) {
     "stroke-width": width(n), "data-width": width(n), ...attrs,
   });
   const line = svg("path", {
-    id: `p-${key}`, d, class: "line", stroke: n ? color : "#cfd5dd", "stroke-width": n ? 1.4 : 1,
+    id: `p-${key}`, d, class: "line", stroke: n ? color : cssVar("--link"), "stroke-width": n ? 1.4 : 1,
     ...(n ? {} : { "stroke-dasharray": "2 5" }), ...attrs,
   });
   state.paths.push({ key, ribbon, line, n, color, attrs });
@@ -255,7 +274,7 @@ function draw() {
     const color = OUTCOMES[outcome.key][2];
     const attrs = { "data-outcome": outcome.key };
     const d = `M${cx + inner},${ay} L${edge},${ay} C${mid},${ay} ${mid},${b.y} ${b.x},${b.y}`;
-    flow(defs, `o${j}`, attrs, d, cx + inner, b.x, outcome.count, width, color, outcome.count ? color : "#cbd5e1", "out");
+    flow(defs, `o${j}`, attrs, d, cx + inner, b.x, outcome.count, width, color, outcome.count ? color : cssVar("--link"), "out");
     dot(`o${j}`, outcome.count, color, attrs, total);
   });
 }
@@ -385,7 +404,16 @@ motionButton.addEventListener("click", () => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.locked) { state.locked = false; setFocus(null); }
 });
+applyTheme();
+const redraw = () => { draw(); applyFocus(); };
+themeButton.addEventListener("click", () => {
+  localStorage.setItem("af-theme", theme() === "dark" ? "light" : "dark");
+  applyTheme();
+  redraw();
+});
+darkSystem.addEventListener("change", () => { applyTheme(); redraw(); });
+// Redraw whenever the stage changes size: the window, the fonts arriving, the layout.
 let resizeTimer;
-addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { draw(); applyFocus(); }, 120); });
+new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 120); }).observe(stage);
 setInterval(() => { if (!document.hidden) load(); }, 60000);
 load();
