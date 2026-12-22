@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
 from app import identity
 from app.agents.analysis import steps
+from app.redaction import restore_internal_ips
 from app.integrations import db, ollama_client
 from app.integrations.openai_client import LLMBudgetExceeded, LLMCoolingDown
 
@@ -620,7 +621,7 @@ async def alert_flow_explain(
     patch = {}
     new_th = raw.get("th")
     if not have["reasoning_th"] and isinstance(new_th, str) and new_th.strip():
-        patch["reasoning_th"] = have["reasoning_th"] = new_th.strip()[:4000]
+        patch["reasoning_th"] = have["reasoning_th"] = restore_internal_ips(reasoning, new_th.strip()[:4000])
         patch["reasoning_th_by"] = "translated"
     for key in ("remediation", "remediation_th"):
         if not have[key] and steps(raw.get(key)):

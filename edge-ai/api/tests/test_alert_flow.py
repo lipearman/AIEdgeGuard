@@ -130,6 +130,20 @@ class Recent(unittest.TestCase):
         self.assertEqual(item["epss"], 0.94)
         self.assertIn("unnest(%(ids)s::text[])", alert_flow.CVE_SQL)
 
+    def test_internal_addresses_come_back_after_translation(self):
+        from app.redaction import restore_internal_ips
+        en = "Segfault on agent (IP: 100.96.1.2) talking to 10.0.0.5 and 8.8.8.8"
+        th = "เกิด segfault (IP: [internal-ip]) คุยกับ [internal-ip] และ 8.8.8.8"
+        self.assertEqual(restore_internal_ips(en, th), "เกิด segfault (IP: 100.96.1.2) คุยกับ 10.0.0.5 และ 8.8.8.8")
+        self.assertEqual(restore_internal_ips(en, "มี [internal-ip] ตัวเดียว"), "มี [internal-ip] ตัวเดียว")
+
+    def test_backfill_packs_short_texts_and_skips_long_ones(self):
+        from app import translate_cli
+        rows = [("a" * 5000, 9), ("b" * 1000, 8), ("c" * 1500, 7), ("d" * 900, 6), ("e", 5)]
+        skip = set()
+        self.assertEqual(translate_cli.pack(rows, skip), ["b" * 1000, "c" * 1500])
+        self.assertIn("a" * 5000, skip)
+
     def test_device_reads_the_user_agent(self):
         d = alert_flow.device
         self.assertEqual(d("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"),
