@@ -166,8 +166,11 @@ button { font: inherit; }
   .af-card { margin: 12px; padding: 16px; }
   .af-top { flex-direction: column; }
   .af-stage { grid-template-columns: 1fr; gap: 24px; min-height: 0; }
-  .af-links { display: none; }
-  .af-engine { order: -1; }
+  /* One column: sensors, engine, outcomes. Lines run down a left gutter. */
+  .af-sources, .af-outcomes { padding-left: 30px; }
+  .af-sources .af-item .anchor { order: -1; margin-left: 0; }
+  .af-engine { justify-self: center; }
+  .af-outcomes small { white-space: normal; max-width: none; }
   .af-core { width: 120px; height: 120px; }
   .af-shield { width: 34px; }
   .af-sources { gap: 6px; }

@@ -251,6 +251,12 @@ function draw() {
     });
   };
 
+  if (stacked.matches) {
+    drawStacked(defs, base, core, total);
+    links.append(liveLayer);
+    return;
+  }
+
   const sourceY = band(state.sources.map((item) => width(item.total)));
   state.sources.forEach((item, i) => {
     const anchor = sourceList.querySelector(`[data-source="${CSS.escape(item.source)}"] .anchor`);
@@ -279,6 +285,58 @@ function draw() {
     dot(`o${j}`, outcome.count, color, attrs, total);
   });
   links.append(liveLayer);
+}
+
+// Phones: sources, engine and outcomes stack in one column. Lines run down a
+// gutter on the left: each sensor's line joins the gutter and turns into the
+// engine's upper left; each outcome's line leaves its lower left and drops down
+// the gutter to its row. Outer lines turn last, so no two lines cross.
+const stacked = matchMedia("(max-width: 860px)");
+stacked.addEventListener("change", () => redraw());
+
+function drawStacked(defs, base, coreBox, total) {
+  const data = state.data;
+  const width = (n) => (n ? 1.5 + 7 * Math.sqrt(n / total) : 0);
+  state.width = width;
+  const top = coreBox.top - base.top;
+  const left = coreBox.left - base.left;
+  const cy = top + coreBox.height / 2;
+  const cx = left + coreBox.width / 2;
+  const inner = coreBox.width * 0.36;
+  const gutter = Math.max(8, outcomeList.getBoundingClientRect().left - base.left - 6);
+  const lane = (k, count) => 4 + (gutter - 8) * (count > 1 ? k / (count - 1) : 0.5);
+  const slots = (count, from, to) => Array.from({ length: count }, (_, k) => (count > 1 ? from + ((to - from) * k) / (count - 1) : (from + to) / 2));
+  const edge = left + coreBox.width * 0.12;
+
+  const sources = state.sources;
+  const inY = slots(sources.length, cy - coreBox.height * 0.08, cy - coreBox.height * 0.3);
+  sources.forEach((item, i) => {
+    const anchor = sourceList.querySelector(`[data-source="${CSS.escape(item.source)}"] .anchor`);
+    const a = point(anchor, "left");
+    const x = lane(i, sources.length);
+    const y = inY[i];
+    const r = Math.min(14, Math.abs(y - a.y) / 2);
+    const color = sourceMeta(item.source, item)[2];
+    const attrs = { "data-source": item.source };
+    const d = `M${a.x},${a.y} L${x + r},${a.y} Q${x},${a.y} ${x},${a.y + r} L${x},${y - r} Q${x},${y} ${x + r},${y} L${edge},${y} L${cx - inner},${y}`;
+    flow(defs, `s${i}`, attrs, d, a.x, cx - inner, item.total, width, color, "#94a3b8", "in");
+    dot(`s${i}`, item.total, color, attrs, total);
+  });
+
+  const outcomes = data.outcomes;
+  const outY = slots(outcomes.length, cy + coreBox.height * 0.3, cy + coreBox.height * 0.08);
+  outcomes.forEach((outcome, j) => {
+    const anchor = outcomeList.querySelector(`[data-outcome="${outcome.key}"] .anchor`);
+    const b = point(anchor, "left");
+    const x = lane(outcomes.length - 1 - j, outcomes.length);
+    const y = outY[j];
+    const r = Math.min(14, Math.abs(b.y - y) / 2);
+    const color = OUTCOMES[outcome.key][2];
+    const attrs = { "data-outcome": outcome.key };
+    const d = `M${cx - inner},${y} L${edge},${y} L${x + r},${y} Q${x},${y} ${x},${y + r} L${x},${b.y - r} Q${x},${b.y} ${x + r},${b.y} L${b.x},${b.y}`;
+    flow(defs, `o${j}`, attrs, d, cx - inner, b.x, outcome.count, width, color, outcome.count ? color : cssVar("--link"), "out");
+    dot(`o${j}`, outcome.count, color, attrs, total);
+  });
 }
 
 // Every few seconds one path lights up and a comet runs along it, cycling
