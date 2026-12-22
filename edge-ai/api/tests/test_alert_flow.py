@@ -83,6 +83,19 @@ class Recent(unittest.TestCase):
         self.assertIn("kind, severity, reason", alert_flow.RECENT_SQL)
         self.assertNotIn("source_ip", alert_flow.RECENT_SQL)
 
+    def test_recent_filters_by_source_and_outcome(self):
+        self.assertIn("source = ANY(%(sources)s)", alert_flow.RECENT_SQL)
+        self.assertIn("source = ANY(%(sources)s)", alert_flow.SEVERITY_SQL)
+        self.assertIn(alert_flow.OUTCOME_SQL + " = %(outcome)s", alert_flow.RECENT_BY_OUTCOME_SQL)
+        self.assertIn("LIMIT %(limit)s", alert_flow.RECENT_BY_OUTCOME_SQL)
+        out = alert_flow.shape_recent([], None, "all", datetime(2026, 12, 22, tzinfo=UTC))
+        self.assertIsNone(out["counts"])
+
+    def test_detail_uses_the_same_outcome_rules_and_reads_one_alert(self):
+        self.assertIn(alert_flow.OUTCOME_SQL, alert_flow.DETAIL_OUTCOME_SQL)
+        self.assertIn("alert_id = %(alert_id)s", alert_flow.DETAIL_OUTCOME_SQL)
+        self.assertIn("incident_alert_id = %(alert_id)s", alert_flow.DETAIL_DECISIONS_SQL)
+
 
 if __name__ == "__main__":
     unittest.main()

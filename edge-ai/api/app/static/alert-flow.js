@@ -19,7 +19,7 @@ const OUTCOMES = {
   policy_stopped: ["Policy ไม่อนุญาต", "AI เสนอ แต่กฎไม่ยอมให้ทำ", "#d97706"],
   no_action: ["AI ดูแล้ว ไม่ต้องทำอะไร", "ประเมินแล้วไม่เสนอการตอบโต้", "#0ea5e9"],
   proposed_only: ["AI เสนอ แต่ไม่มีคำขอ", "ไม่มีคำขออนุมัติถูกบันทึก", "#a16207"],
-  ai_skipped: ["AI วิเคราะห์ไม่จบ", "ติดโควตา หมดเวลา คำตอบผิดรูปแบบ หรือหลุดจากคิว", "#f59e0b"],
+  ai_skipped: ["AI วิเคราะห์ไม่จบ", "ติดโควตา หมดเวลา ตอบผิดรูปแบบ หรือหลุดคิว", "#f59e0b"],
   queued: ["รอ AI วิเคราะห์", "", "#2563eb"],
   not_picked: ["ไม่ได้เข้าคิว", "ยังไม่ได้ส่งให้ AI", "#94a3b8"],
 };
@@ -163,6 +163,7 @@ function render() {
     const text = el("span");
     const sub = el("small", "", outcomeSub(outcome.key, outcome, data));
     sub.title = sub.textContent;
+    button.title = sub.textContent ? `${label}: ${sub.textContent}` : label;
     text.append(el("span", "label", label), sub);
     button.append(el("span", "anchor"), bar, num, text);
     bind(button, { type: "outcome", key: outcome.key });
@@ -380,6 +381,7 @@ function bind(button, focus) {
 function setFocus(focus) {
   state.focus = focus;
   applyFocus();
+  syncFeedFilter();
 }
 
 function applyFocus() {
@@ -460,7 +462,7 @@ for (const button of document.querySelectorAll("[data-window]")) {
     history.replaceState(null, "", url);
     load();
     feed.seen = new Set();
-    loadFeed();
+    if (!syncFeedFilter()) loadFeed();
   });
 }
 applyMotion();
@@ -637,7 +639,12 @@ const pauseButton = document.getElementById("af-pause");
 const feed = { severity: "all", paused: false, seen: new Set(), timer: null, busy: false };
 
 function alertRow(item, fresh) {
-  const li = el("li", "af-alert" + (fresh ? " is-new" : ""));
+  const li = el("li");
+  const row = el("button", "af-alert" + (fresh ? " is-new" : ""));
+  row.type = "button";
+  row.dataset.alert = item.alert_id;
+  row.setAttribute("aria-haspopup", "dialog");
+  row.addEventListener("click", () => openDetail(item, row));
   const [, , srcColor, initials] = sourceMeta(item.source, {});
   const [sevLabel, sevColor] = SEVERITY[item.severity] || SEVERITY.low;
   const top = el("div", "af-alert-top");
@@ -658,39 +665,235 @@ function alertRow(item, fresh) {
   status.style.setProperty("--tone", OUTCOMES[item.outcome]?.[2] || "#94a3b8");
   status.title = OUTCOMES[item.outcome]?.[0] || "";
   foot.append(el("span", "", name), el("code", "", item.alert_id), status);
-  li.append(top, title, foot);
+  row.append(top, title, foot);
+  if (detail.dialog.open && detail.alertId === item.alert_id) row.setAttribute("aria-current", "true");
+  li.append(row);
   return li;
 }
 
+// A sensor or an outcome clicked on the flow (and so locked) narrows the list.
+// Returns true when the filter changed and the list was reloaded.
+function syncFeedFilter() {
+  const next = state.locked && state.focus ? { ...state.focus } : null;
+  const same = (next?.type ?? null) === (feed.filter?.type ?? null) && (next?.key ?? null) === (feed.filter?.key ?? null);
+  if (same) return false;
+  feed.filter = next;
+  const chip = document.getElementById("af-filter");
+  chip.hidden = !next;
+  if (next) {
+    const name = next.type === "source"
+      ? sourceMeta(next.key, state.sources.find((s) => s.source === next.key) || {})[0]
+      : OUTCOMES[next.key]?.[0] || next.key;
+    document.getElementById("af-filter-text").textContent = `กรอง: ${next.type === "source" ? "แหล่ง" : "ผลลัพธ์"} ${name}`;
+  }
+  feed.seen = new Set();
+  feedList.replaceChildren(el("li", "af-feed-empty", "กำลังโหลด…"));
+  loadFeed();
+  return true;
+}
+document.getElementById("af-filter-clear").addEventListener("click", () => {
+  state.locked = false;
+  setFocus(null);
+});
+
+function filterCount() {
+  const f = feed.filter;
+  if (!f || !state.data) return null;
+  if (f.type === "outcome") return state.data.outcomes.find((o) => o.key === f.key)?.count ?? null;
+  return state.sources.find((s) => s.source === f.key)?.total ?? null;
+}
+
 async function loadFeed() {
-  if (feed.paused || feed.busy || document.hidden) return;
+  if (feed.busy) { feed.again = true; return; }
+  if (feed.paused || document.hidden) return;
   feed.busy = true;
+  feed.again = false;
   try {
     const query = new URLSearchParams({ window: state.window, severity: feed.severity });
+    const f = feed.filter;
+    if (f?.type === "source") {
+      const group = state.sources.find((s) => s.source === f.key);
+      for (const key of group?.members || [f.key]) query.append("source", key);
+    }
+    if (f?.type === "outcome") query.set("outcome", f.key);
     const response = await fetch(new URL(`alert-flow/recent?${query}`, api), { signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     const first = feed.seen.size === 0;
     const rows = data.items.map((item) => alertRow(item, !first && !feed.seen.has(item.id)));
     feed.seen = new Set(data.items.map((item) => item.id));
-    if (!rows.length) rows.push(el("li", "af-feed-empty", "ยังไม่มี alert ในช่วงนี้"));
+    if (!rows.length) rows.push(el("li", "af-feed-empty", feed.filter ? "ไม่มี alert ที่ตรงกับตัวกรองในช่วงนี้" : "ยังไม่มี alert ในช่วงนี้"));
     feedList.replaceChildren(...rows);
-    const shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
-    feedSub.textContent = `${fmt(shown)} รายการ ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
+    // Counts by severity come with the list, except for an outcome filter:
+    // then the outcome's total comes from the flow itself.
+    let shown = null;
+    if (data.counts) shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
+    else if (feed.severity === "all") shown = filterCount();
+    const lead = shown === null ? `ล่าสุด ${fmt(data.items.length)} รายการ` : `${fmt(shown)} รายการ`;
+    feedSub.textContent = `${lead} ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
     for (const button of document.querySelectorAll("[data-severity]")) {
       const key = button.dataset.severity;
-      const n = key === "all" ? data.counts.all : data.counts[key];
-      button.title = `${fmt(n)} รายการ`;
+      const n = data.counts && (key === "all" ? data.counts.all : data.counts[key]);
+      button.title = data.counts ? `${fmt(n)} รายการ` : "";
     }
   } catch (error) {
     feedSub.textContent = `โหลดรายการไม่ได้ (${error.message})`;
   } finally {
     feed.busy = false;
+    if (feed.again) loadFeed();
   }
 }
 
+// Detail view: click an alert to see its evidence, the AI's analysis, the
+// requests made for it and where it ended up.
+const EXECUTION = {
+  model: "AI วิเคราะห์เอง",
+  copied_from_representative: "ใช้ผลจากเหตุการณ์ตัวแทนที่รูปแบบเดียวกัน",
+  skipped_daily_limit: "ข้าม: ติดโควตา AI รายวัน",
+  timeout: "ข้าม: AI ตอบไม่ทันเวลา",
+  invalid_answer: "ข้าม: AI ตอบผิดรูปแบบ",
+  lost_from_queue: "ข้าม: หลุดจากคิวนานเกินไป",
+};
+const DECISION_STATUS = {
+  pending_approval: "รออนุมัติ",
+  awaiting_second_approval: "รอผู้อนุมัติคนที่สอง",
+  executing: "กำลังดำเนินการ",
+  executed: "ดำเนินการแล้ว",
+  failed: "ล้มเหลว",
+  execution_unknown: "ไม่รู้ผล",
+  rejected: "ไม่อนุมัติ",
+  expired: "หมดอายุ",
+};
+const detail = {
+  dialog: document.getElementById("af-detail"),
+  body: document.getElementById("af-detail-body"),
+  alertId: null,
+};
+
+function when(iso) {
+  return iso ? new Date(iso).toLocaleString("th-TH", { hour12: false }) : "–";
+}
+function facts(rows) {
+  const dl = el("dl", "af-facts");
+  for (const [label, value, mono] of rows) {
+    if (value === undefined || value === null || value === "") continue;
+    dl.append(el("dt", "", label), el("dd", mono ? "mono" : "", String(value)));
+  }
+  return dl;
+}
+function section(title, ...children) {
+  const box = el("section", "af-detail-section");
+  box.append(el("h3", "", title), ...children);
+  return box;
+}
+
+function renderDetail(data) {
+  const parts = [];
+  const outcome = OUTCOMES[data.outcome];
+  const status = el("div", "af-detail-outcome");
+  status.style.setProperty("--tone", outcome?.[2] || "#94a3b8");
+  const explain = { needs_you: "มีคำขอดำเนินการรอคนอนุมัติ", queued: "อยู่ในคิว รอ AI วิเคราะห์" };
+  status.append(el("strong", "", outcome?.[0] || data.outcome), el("span", "", explain[data.outcome] || outcome?.[1] || ""));
+  parts.push(status);
+  parts.push(facts([
+    ["เวลา", when(data.created_at)],
+    ["Alert ID", data.alert_id, true],
+    ["แหล่ง", `${SOURCES[data.source]?.[0] || data.source} · ${data.kind}`],
+    ["ระดับ", SEVERITY[data.severity]?.[0] || data.severity],
+    ["IP ต้นทาง", data.source_ip, true],
+    ["เข้าคิว AI", data.queued_at ? when(data.queued_at) : ""],
+    ["วิเคราะห์เมื่อ", data.analyzed_at ? when(data.analyzed_at) : ""],
+  ]));
+
+  const analysis = data.analysis;
+  if (analysis) {
+    const action = analysis.recommended_action || {};
+    const prov = analysis.execution_provenance || {};
+    const how = EXECUTION[prov.execution] || prov.execution || "";
+    const copied = prov.execution === "copied_from_representative" && prov.representative_incident_id
+      ? ` (#${prov.representative_incident_id})` : "";
+    const actionText = !action.action_type || action.action_type === "none"
+      ? "ไม่ต้องตอบโต้"
+      : [action.action_type, action.target, action.duration_seconds ? `${fmt(action.duration_seconds)} วินาที` : ""].filter(Boolean).join(" · ");
+    const children = [facts([
+      ["ประเภทการโจมตี", analysis.attack_type],
+      ["AI ให้ระดับ", analysis.severity],
+      ["ความมั่นใจ", typeof analysis.confidence === "number" ? `${Math.round(analysis.confidence * 100)}%` : ""],
+      ["ข้อเสนอ", actionText],
+      ["ให้คนตรวจ", analysis.needs_human_review ? "ใช่" : ""],
+      ["ที่มาของผล", how + copied],
+    ])];
+    if (analysis.reasoning) children.push(el("p", "af-reasoning", analysis.reasoning));
+    parts.push(section("ผลวิเคราะห์ของ AI", ...children));
+  } else {
+    parts.push(section("ผลวิเคราะห์ของ AI", el("p", "af-muted", data.queued_at ? "อยู่ในคิว รอ AI วิเคราะห์" : "ยังไม่ได้ส่งให้ AI")));
+  }
+
+  if (data.decisions.length) {
+    const list = el("ol", "af-decisions");
+    for (const d of data.decisions) {
+      const li = el("li");
+      const head = el("div", "af-decision-head");
+      head.append(
+        el("strong", "", [d.action, d.target].filter(Boolean).join(" · ")),
+        el("span", "status", DECISION_STATUS[d.status] || d.status),
+      );
+      li.append(head, facts([
+        ["สร้างเมื่อ", when(d.created_at)],
+        ["Policy", [d.policy_verdict, d.policy_reason].filter(Boolean).join(" — ")],
+        ["ระยะเวลา", d.duration_seconds ? `${fmt(d.duration_seconds)} วินาที` : ""],
+        ["ตัดสินโดย", d.decided_by],
+        ["ดำเนินการเมื่อ", d.executed_at ? when(d.executed_at) : ""],
+        ["ผล", d.result],
+      ]));
+      list.append(li);
+    }
+    parts.push(section(`คำขอดำเนินการ (${data.decisions.length})`, list));
+  }
+
+  const raw = el("details", "af-raw");
+  raw.append(el("summary", "", "หลักฐานดิบ (JSON)"), el("pre", "", JSON.stringify(data.event, null, 2)));
+  parts.push(raw);
+  detail.body.replaceChildren(...parts);
+}
+
+async function openDetail(item, row) {
+  detail.alertId = item.alert_id;
+  for (const r of feedList.querySelectorAll("[aria-current]")) r.removeAttribute("aria-current");
+  row.setAttribute("aria-current", "true");
+  const [, , srcColor, initials] = sourceMeta(item.source, {});
+  const badge = document.getElementById("af-detail-src");
+  badge.textContent = initials;
+  badge.style.background = srcColor;
+  const sev = document.getElementById("af-detail-sev");
+  sev.textContent = SEVERITY[item.severity]?.[0] || item.severity;
+  sev.style.setProperty("--sev", SEVERITY[item.severity]?.[1] || "#94a3b8");
+  document.getElementById("af-detail-title").textContent = item.title;
+  detail.body.replaceChildren(el("p", "af-muted", "กำลังโหลด…"));
+  if (!detail.dialog.open) detail.dialog.showModal();
+  try {
+    const response = await fetch(new URL(`alert-flow/incident/${encodeURIComponent(item.alert_id)}`, api), { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (detail.alertId === item.alert_id) renderDetail(data);
+  } catch (error) {
+    if (detail.alertId === item.alert_id) detail.body.replaceChildren(el("p", "af-error", `โหลดรายละเอียดไม่ได้ (${error.message})`));
+  }
+}
+document.getElementById("af-detail-close").addEventListener("click", () => detail.dialog.close());
+// A click on the backdrop closes it, like Esc.
+detail.dialog.addEventListener("click", (event) => { if (event.target === detail.dialog) detail.dialog.close(); });
+detail.dialog.addEventListener("close", () => {
+  for (const r of feedList.querySelectorAll("[aria-current]")) r.removeAttribute("aria-current");
+  feedList.querySelector(`[data-alert="${CSS.escape(detail.alertId || "")}"]`)?.focus();
+  detail.alertId = null;
+});
+
 // Shortly after a poll brings new events, fetch the list again.
 function feedSoon() {
+  // Filtering by outcome over 7 days or everything takes a few seconds on the
+  // database; then the list keeps to its 30-second refresh.
+  if (feed.filter?.type === "outcome" && state.window !== "24h") return;
   if (feed.timer) return;
   feed.timer = setTimeout(() => { feed.timer = null; loadFeed(); }, 1500);
 }

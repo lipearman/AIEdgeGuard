@@ -78,7 +78,7 @@ button { font: inherit; }
 .af-segment button[aria-pressed="true"] { background: var(--hover); color: var(--ink); box-shadow: var(--raised); font-weight: 600; }
 
 .af-stage {
-  position: relative; display: grid; grid-template-columns: minmax(170px, 260px) 1fr minmax(280px, 380px);
+  position: relative; display: grid; grid-template-columns: minmax(150px, 220px) 1fr minmax(190px, 260px);
   align-items: center; flex: 1; min-height: 470px; margin-top: 14px;
 }
 .af-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -121,12 +121,19 @@ button { font: inherit; }
 .af-sources small, .af-outcomes small { display: block; color: var(--muted); font-size: 12px; }
 
 .af-outcomes .af-item { align-items: flex-start; padding: 3px 6px; }
-.af-outcomes small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; }
-.af-outcomes .af-item > span:last-child { min-width: 0; }
+/* Compact outcomes so the flow keeps the width: one-line subtitles (the full
+   text is in the tooltip), and none at all on outcomes with no alerts. */
+.af-outcomes small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+.af-outcomes .is-zero small { display: none; }
+.af-outcomes .af-item { gap: 8px; }
+/* Grid items default to their content width; let them shrink so long
+   subtitles end in an ellipsis inside the column. */
+.af-sources li, .af-outcomes li { min-width: 0; }
+.af-outcomes .af-item > span:last-child { min-width: 0; flex: 1; }
 .af-outcomes .anchor { margin-top: 6px; }
 .af-outcomes .bar { width: 3px; align-self: stretch; border-radius: 2px; flex: none; }
-.af-outcomes .num { font: 600 18px/1.2 "Barlow Condensed", sans-serif; min-width: 5.2ch; text-align: right; }
-.af-outcomes .label { font-size: 14px; font-weight: 600; }
+.af-outcomes .num { font: 600 18px/1.2 "Barlow Condensed", sans-serif; min-width: 3.6ch; text-align: right; }
+.af-outcomes .label { font-size: 13.5px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .af-outcomes .is-zero { opacity: .45; }
 .af-outcomes .is-zero .label { font-weight: 400; }
 
@@ -178,9 +185,19 @@ button { font: inherit; }
 .af-pause[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-line); }
 .af-feed-sub { margin: 6px 16px 10px; color: var(--muted); font-size: 12.5px; }
 .af-sev { margin: 0 16px 10px; align-self: flex-start; }
+.af-filter { margin: 0 16px 10px; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 32px);
+  padding: 3px 4px 3px 10px; border-radius: 999px; border: 1px solid var(--accent-line); color: var(--accent); font-size: 12.5px; }
+.af-filter[hidden] { display: none; }
+.af-filter span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-filter button { border: 0; background: none; color: inherit; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; flex: none; }
+.af-filter button:hover { background: var(--hover); }
 .af-sev button { padding: 4px 10px; font-size: 13px; }
 .af-feed-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
-.af-alert { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 3px; }
+.af-feed-list li { border-bottom: 1px solid var(--line); }
+.af-alert { all: unset; box-sizing: border-box; width: 100%; padding: 10px 16px; display: grid; gap: 3px; cursor: pointer; color: var(--ink); }
+.af-alert:hover { background: var(--hover); }
+.af-alert:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.af-alert[aria-current="true"] { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
 .af-alert.is-new { animation: af-new 1.6s ease-out; }
 .af-alert-top { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .af-alert-top time { margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -191,6 +208,41 @@ button { font: inherit; }
 .af-alert-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
 .af-alert-foot code { font: 11.5px ui-monospace, monospace; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .af-alert .status { margin-left: auto; flex: none; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); }
+.af-detail {
+  width: min(560px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 18px 22px 28px;
+  border: 0; border-left: 1px solid var(--line); background: var(--card); color: var(--ink); overflow-y: auto;
+}
+.af-detail::backdrop { background: rgb(0 0 0 / 45%); }
+.af-detail[open] { animation: af-slide .22s ease-out; }
+.af-detail-head { display: flex; align-items: center; justify-content: space-between; }
+.af-detail-meta { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.af-detail .src { width: 22px; height: 22px; border-radius: 6px; color: #fff; font: 700 10px/22px system-ui, sans-serif; text-align: center; }
+.af-detail .sev { display: inline-flex; align-items: center; gap: 5px; }
+.af-detail .sev::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--sev); }
+.af-detail-close { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 8px; width: 32px; height: 32px; cursor: pointer; }
+.af-detail-close:hover { color: var(--ink); }
+.af-detail h2 { margin: 12px 0 14px; font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
+.af-detail-outcome { border-left: 3px solid var(--tone); background: color-mix(in srgb, var(--tone) 10%, transparent); padding: 8px 12px; border-radius: 0 8px 8px 0; display: grid; gap: 2px; margin-bottom: 14px; }
+.af-detail-outcome strong { color: var(--tone); }
+.af-detail-outcome span { color: var(--muted); font-size: 13px; }
+.af-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13.5px; }
+.af-facts dt { color: var(--muted); }
+.af-facts dd { margin: 0; overflow-wrap: anywhere; }
+.af-facts .mono { font: 12.5px ui-monospace, monospace; }
+.af-detail-section { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); }
+.af-detail-section h3 { margin: 0 0 10px; font-size: 14.5px; }
+.af-reasoning { margin: 10px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; }
+.af-decisions { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.af-decisions li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
+.af-decision-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.af-decision-head strong { overflow-wrap: anywhere; font-size: 13.5px; }
+.af-decision-head .status { flex: none; padding: 2px 8px; border-radius: 6px; font-size: 12px; background: var(--hover); color: var(--muted); }
+.af-raw { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+.af-raw summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.af-raw pre { margin: 10px 0 0; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.5 ui-monospace, monospace; overflow: auto; max-height: 50vh; }
+.af-muted { color: var(--muted); font-size: 13.5px; }
+.af-error { color: var(--error); font-size: 13.5px; }
+@keyframes af-slide { from { transform: translateX(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 .af-feed-empty { padding: 20px 16px; color: var(--muted); font-size: 13px; }
 @keyframes af-new { from { background: color-mix(in srgb, var(--accent) 18%, transparent); } to { background: transparent; } }
 /* Side by side, the panel takes the flow card's height and scrolls inside;
@@ -213,7 +265,8 @@ button { font: inherit; }
   .af-sources, .af-outcomes { padding-left: 30px; }
   .af-sources .af-item .anchor { order: -1; margin-left: 0; }
   .af-engine { justify-self: center; }
-  .af-outcomes small { white-space: normal; max-width: none; }
+  .af-outcomes small { white-space: normal; }
+  .af-outcomes .label { white-space: normal; }
   .af-core { width: 120px; height: 120px; }
   .af-shield { width: 34px; }
   .af-sources { gap: 6px; }

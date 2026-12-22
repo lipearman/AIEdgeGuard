@@ -7,7 +7,7 @@ the response request linked to it (if any), otherwise from the AI analysis state
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from app.integrations import db
 
@@ -112,24 +112,43 @@ SETTLED_SQL = _FLOW_TEMPLATE.format(inc_where="""id IN (
 SEVERITIES = ("critical", "high", "medium", "low")
 Severity = Literal["all", "critical", "high", "medium", "low"]
 RECENT_LIMIT = 40
-RECENT_SQL = _FLOW_TEMPLATE.format(
-    inc_where="""id IN (
-        SELECT id FROM incidents
-         WHERE (%(start)s::timestamptz IS NULL OR created_at >= %(start)s)
-           AND (%(severity)s::text IS NULL OR severity = %(severity)s)
-         ORDER BY id DESC LIMIT %(limit)s)""",
-    columns="inc.id, inc.alert_id, inc.created_at, inc.source, inc.kind, inc.severity, inc.reason, "
-    + OUTCOME_SQL + " AS outcome",
-    tail="ORDER BY inc.id DESC",
-).replace(
-    "SELECT id, alert_id, source, created_at, analysis, queued_at",
-    "SELECT id, alert_id, source, created_at, analysis, queued_at, kind, severity, reason",
+# The panel can be narrowed to the sensors or the outcome picked on the flow.
+SOURCE_FILTER = "(%(sources)s::text[] IS NULL OR source = ANY(%(sources)s))"
+SEVERITY_FILTER = "(%(severity)s::text IS NULL OR severity = %(severity)s)"
+_RECENT_COLUMNS = (
+    "inc.id, inc.alert_id, inc.created_at, inc.source, inc.kind, inc.severity, inc.reason, "
+    + OUTCOME_SQL + " AS outcome"
 )
-SEVERITY_SQL = """
+
+
+def _with_detail(sql):
+    return sql.replace(
+        "SELECT id, alert_id, source, created_at, analysis, queued_at",
+        "SELECT id, alert_id, source, created_at, analysis, queued_at, kind, severity, reason",
+    )
+
+
+# Without an outcome: take the newest ids first, then work out their outcomes.
+RECENT_SQL = _with_detail(_FLOW_TEMPLATE.format(
+    inc_where=f"""id IN (
+        SELECT id FROM incidents
+         WHERE ({IN_WINDOW}) AND {SEVERITY_FILTER} AND {SOURCE_FILTER}
+         ORDER BY id DESC LIMIT %(limit)s)""",
+    columns=_RECENT_COLUMNS,
+    tail="ORDER BY inc.id DESC",
+))
+SEVERITY_SQL = f"""
 SELECT severity, count(*) FROM incidents
- WHERE %(start)s::timestamptz IS NULL OR created_at >= %(start)s
+ WHERE ({IN_WINDOW}) AND {SOURCE_FILTER}
  GROUP BY 1
 """
+# With an outcome: every incident in the window needs its outcome first, as the
+# totals do, before the newest that match can be picked.
+RECENT_BY_OUTCOME_SQL = _with_detail(_FLOW_TEMPLATE.format(
+    inc_where=f"({IN_WINDOW}) AND {SEVERITY_FILTER} AND {SOURCE_FILTER}",
+    columns=_RECENT_COLUMNS,
+    tail=f"WHERE {OUTCOME_SQL} = %(outcome)s ORDER BY inc.id DESC LIMIT %(limit)s",
+))
 # After a longer gap (a hidden tab, a lost connection) start again from now
 # rather than send a burst of old changes.
 STALE_AFTER = timedelta(minutes=5)
@@ -196,13 +215,13 @@ def shape_events(cursor, arrived, settled, reset):
 
 def shape_recent(rows, severity_rows, window, now):
     counts = {key: 0 for key in SEVERITIES}
-    for severity, count in severity_rows:
+    for severity, count in severity_rows or ():
         key = severity if severity in counts else "low"
         counts[key] += count
     return {
         "window": window,
         "end": now,
-        "counts": {"all": sum(counts.values()), **counts},
+        "counts": None if severity_rows is None else {"all": sum(counts.values()), **counts},
         "items": [
             {
                 "id": row[0],
@@ -272,19 +291,78 @@ async def alert_flow_events(
 
 
 @router.get("/recent")
-async def alert_flow_recent(response: Response, window: Window = "24h", severity: Severity = "all"):
+async def alert_flow_recent(
+    response: Response,
+    window: Window = "24h",
+    severity: Severity = "all",
+    source: list[str] = Query(default=[], max_length=20),
+    outcome: str | None = None,
+):
     """The newest alerts for the Incoming alerts panel, newest first."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     now = datetime.now(UTC)
     span = WINDOWS[window]
     start = now - span if span else None
-    params = {"start": start, "severity": None if severity == "all" else severity, "limit": RECENT_LIMIT}
+    if outcome is not None and outcome not in OUTCOMES:
+        raise HTTPException(status_code=422, detail="unknown outcome")
+    params = {
+        "start": start,
+        "severity": None if severity == "all" else severity,
+        "sources": [s[:64] for s in source] or None,
+        "outcome": outcome,
+        "limit": RECENT_LIMIT,
+    }
+    by_outcome = outcome is not None
     async with await db._connect() as conn:
         await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         async with conn.cursor() as cur:
-            await cur.execute(RECENT_SQL, params)
+            await cur.execute(RECENT_BY_OUTCOME_SQL if by_outcome else RECENT_SQL, params)
             rows = await cur.fetchall()
-            await cur.execute(SEVERITY_SQL, {"start": start})
-            severity_rows = await cur.fetchall()
+            # Counting by severity within one outcome means working out every
+            # outcome in the window (seconds on "all"); the page already has
+            # the outcome's total from the flow, so skip it.
+            severity_rows = None
+            if not by_outcome:
+                await cur.execute(SEVERITY_SQL, params)
+                severity_rows = await cur.fetchall()
     return shape_recent(rows, severity_rows, window, now)
+
+
+DETAIL_SQL = """
+SELECT alert_id, created_at, source, kind, severity, reason, source_ip,
+       event, analysis, analyzed_at, queued_at
+  FROM incidents WHERE alert_id = %(alert_id)s
+"""
+DETAIL_DECISIONS_SQL = """
+SELECT id, created_at, action, target, duration_seconds, confidence, severity,
+       policy_verdict, policy_reason, status, decided_by, executed_at, result
+  FROM decisions WHERE incident_alert_id = %(alert_id)s
+ ORDER BY id DESC LIMIT 20
+"""
+DETAIL_OUTCOME_SQL = _FLOW_TEMPLATE.format(
+    inc_where="alert_id = %(alert_id)s", columns=OUTCOME_SQL + " AS outcome", tail=""
+)
+
+
+@router.get("/incident/{alert_id}")
+async def alert_flow_incident(response: Response, alert_id: str = Path(max_length=128)):
+    """One alert for the detail view: evidence, the AI's analysis, the
+    requests made for it and where it ended up."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    params = {"alert_id": alert_id}
+    async with await db._connect() as conn:
+        await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        async with conn.cursor() as cur:
+            await cur.execute(DETAIL_SQL, params)
+            row = await cur.fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="incident not found")
+            incident = dict(zip([c.name for c in cur.description], row))
+            await cur.execute(DETAIL_DECISIONS_SQL, params)
+            names = [c.name for c in cur.description]
+            decisions = [dict(zip(names, r)) for r in await cur.fetchall()]
+            await cur.execute(DETAIL_OUTCOME_SQL, params)
+            outcome = (await cur.fetchone())[0]
+    return {**incident, "outcome": outcome, "decisions": decisions}
