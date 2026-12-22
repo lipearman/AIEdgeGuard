@@ -110,8 +110,41 @@ class Recent(unittest.TestCase):
         self.assertEqual(got["host"], "edge.example")
         self.assertEqual(got["rule"], "native_rule:932235")
         self.assertEqual(got["data"], "Matched Data: & Comm")
+        self.assertNotIn("country", got)
+        event["event"]["source"] = {"cn": "TH", "as_name": "AIS Fibre"}
+        got = alert_flow.http_request(event)
+        self.assertEqual((got["country"], got["provider"]), ("TH", "AIS Fibre"))
+        self.assertEqual(got["device"], "คอมพิวเตอร์")  # "Mozilla/5.0" alone
         self.assertIsNone(alert_flow.http_request({"event": {"meta": []}}))
         self.assertIsNone(alert_flow.http_request("not json"))
+
+    def test_cves_are_found_in_the_alert_and_described(self):
+        event = {"alert": {"signature": "ET WEB Gravity SMTP (CVE-2026-4020)"},
+                 "msg": "PHP CGI - cve-2024-4577", "again": "CVE-2026-4020"}
+        self.assertEqual(alert_flow.cve_ids(event), ["CVE-2026-4020", "CVE-2024-4577"])
+        self.assertEqual(alert_flow.shape_cve("CVE-1", None), {"cve": "CVE-1", "known_exploited": False})
+        row = ("CVE-2024-4577", "PHP", "PHP", "PHP-CGI OS Command Injection", "Known", None, "Apply updates",
+               0.94, 0.99, None)
+        item = alert_flow.shape_cve("CVE-2024-4577", row)
+        self.assertTrue(item["known_exploited"] and item["ransomware"])
+        self.assertEqual(item["epss"], 0.94)
+        self.assertIn("unnest(%(ids)s::text[])", alert_flow.CVE_SQL)
+
+    def test_device_reads_the_user_agent(self):
+        d = alert_flow.device
+        self.assertEqual(d("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"),
+                         "คอมพิวเตอร์ · Linux · Chrome 120")
+        self.assertEqual(d("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile Safari/604.1"),
+                         "มือถือ · iOS · Safari 17")
+        self.assertEqual(d("curl/8.4.0"), "เครื่องมือ/สคริปต์ · curl")
+        self.assertEqual(d("Mozilla/5.0 (compatible; Nuclei - Open-source project)"), "เครื่องมือ/สคริปต์ · nuclei")
+        self.assertIsNone(d(None))
+
+    def test_new_analyses_carry_thai_reasoning(self):
+        from app.agents import analysis
+        self.assertIn("reasoning_th", analysis.SYSTEM_PROMPT)
+        self.assertEqual(analysis.AnalysisResult.model_fields["reasoning_th"].default, "")
+        self.assertIn("analysis->>'reasoning' = %(reasoning)s", alert_flow.TRANSLATE_WRITE_SQL)
 
     def test_recent_filters_by_source_and_outcome(self):
         self.assertIn("source = ANY(%(sources)s)", alert_flow.RECENT_SQL)

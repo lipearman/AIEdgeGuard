@@ -725,6 +725,11 @@ function alertRow(item, fresh) {
   const req = item.request;
   if (req || (item.source === "crowdsec" && item.source_ip)) {
     const line = el("div", "af-alert-req");
+    if (req?.country) {
+      const cc = el("span", "cc", req.country);
+      cc.title = countryName(req.country);
+      line.append(cc);
+    }
     if (item.source_ip) line.append(el("span", "ip", item.source_ip));
     if (req?.method) line.append(el("span", "method", req.method));
     if (req?.uri) line.append(el("span", "uri", req.uri));
@@ -859,6 +864,99 @@ function section(title, ...children) {
   return box;
 }
 
+let regionNames = null;
+function countryName(code) {
+  try {
+    regionNames ||= new Intl.DisplayNames(["th"], { type: "region" });
+    return regionNames.of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+// The AI's reasoning in Thai and in English. New analyses carry both; an
+// older one is translated once when opened (a logged-in person only, since it
+// spends an LLM call) and the translation is kept for everyone after.
+function reasoningBlock(alertId, analysis) {
+  const box = el("div", "af-reasoning");
+  const thai = el("div", "af-lang");
+  thai.append(el("span", "af-lang-tag", "ไทย"));
+  const english = el("div", "af-lang");
+  english.append(el("span", "af-lang-tag", "English"), el("p", "", analysis.reasoning));
+  english.lang = "en";
+  box.append(thai, english);
+  if (analysis.reasoning_th) {
+    thai.append(el("p", "", analysis.reasoning_th));
+    return box;
+  }
+  const note = el("p", "af-muted", "กำลังแปลเป็นภาษาไทย…");
+  thai.append(note);
+  translate(alertId).then((text) => {
+    analysis.reasoning_th = text;
+    note.replaceWith(el("p", "", text));
+  }).catch((error) => {
+    note.textContent = error.message;
+  });
+  return box;
+}
+
+async function translate(alertId) {
+  const headers = { "X-EdgeGuard-Request": "1" };
+  const key = sessionStorage.getItem("opkey");
+  if (key && key !== "@session") headers["X-Operation-Key"] = key;
+  let response;
+  try {
+    response = await fetch(new URL(`alert-flow/incident/${encodeURIComponent(alertId)}/translate`, api), {
+      method: "POST", headers, credentials: "same-origin", signal: AbortSignal.timeout(120000),
+    });
+  } catch {
+    throw new Error("แปลไม่สำเร็จ (เชื่อมต่อไม่ได้หรือใช้เวลานานเกินไป)");
+  }
+  if (response.status === 401 || response.status === 403) throw new Error("ยังไม่มีคำแปลภาษาไทย · เข้าสู่ระบบที่ Dashboard ก่อน แล้วเปิดรายการนี้อีกครั้งเพื่อให้ AI แปล");
+  if (response.status === 429) throw new Error("ยังไม่มีคำแปลภาษาไทย · โควตา LLM ของวันนี้หมดแล้ว");
+  if (!response.ok) throw new Error(`แปลไม่สำเร็จ (HTTP ${response.status}) · ลองเปิดใหม่ภายหลัง`);
+  return (await response.json()).reasoning_th;
+}
+
+// CVEs named in the alert, with what is known here: CISA's known-exploited
+// list and EPSS. CVSS is not kept locally, so each id links to NVD.
+function cveSection(data) {
+  const list = el("ul", "af-cves");
+  for (const c of data.cves) {
+    const li = el("li");
+    const head = el("div", "af-cve-head");
+    const link = el("a", "af-cve-id", c.cve);
+    link.href = `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.cve)}`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = "ดูคะแนน CVSS และรายละเอียดที่ NVD";
+    head.append(link);
+    let level, tone;
+    if (c.known_exploited) { level = c.ransomware ? "วิกฤต · ใช้ในแรนซัมแวร์" : "สูง · ถูกโจมตีจริงแล้ว"; tone = "#ef4444"; }
+    else if (typeof c.epss === "number" && c.epss >= 0.1) { level = "สูง · มีโอกาสถูกโจมตี"; tone = "#f97316"; }
+    else if (typeof c.epss === "number") { level = "ต่ำ · โอกาสถูกโจมตีน้อย"; tone = "#64748b"; }
+    else { level = "ยังไม่มีข้อมูลในเครื่อง"; tone = "#64748b"; }
+    const badge = el("span", "af-cve-level", level);
+    badge.style.setProperty("--tone", tone);
+    head.append(badge);
+    li.append(head);
+    const rows = [];
+    if (c.known_exploited) {
+      rows.push(["CISA KEV", [c.vendor, c.product].filter(Boolean).join(" ") + (c.title ? ` — ${c.title}` : "")]);
+      if (c.kev_added) rows.push(["เข้ารายการเมื่อ", new Date(c.kev_added).toLocaleDateString("th-TH")]);
+      if (c.required_action) rows.push(["สิ่งที่ควรทำ", c.required_action]);
+    }
+    if (typeof c.epss === "number") {
+      rows.push(["EPSS", `${(Math.floor(c.epss * 10000) / 100).toFixed(2)}% โอกาสถูกโจมตีใน 30 วัน · สูงกว่า ${(Math.floor(c.epss_percentile * 1000) / 10).toFixed(1)}% ของ CVE ทั้งหมด`]);
+    }
+    if (rows.length) li.append(facts(rows));
+    list.append(li);
+  }
+  const note = el("p", "af-muted af-cve-note",
+    "ระดับนี้มาจากรายการ CVE ที่ถูกโจมตีจริงของ CISA และคะแนน EPSS ที่เก็บไว้ในเครื่อง ไม่ใช่ CVSS · การพบ CVE ใน log หมายถึงมีคนลองโจมตีช่องโหว่นี้ ไม่ได้แปลว่าระบบเรามีช่องโหว่นั้น");
+  return section(`CVE ที่เกี่ยวข้อง (${data.cves.length})`, list, note);
+}
+
 function renderDetail(data) {
   const parts = [];
   const outcome = OUTCOMES[data.outcome];
@@ -884,6 +982,9 @@ function renderDetail(data) {
     url.append(el("code", "", `${req.host || ""}${req.uri || ""}`));
     parts.push(section(data.kind === "waf" ? "Request ที่ WAF บล็อก" : "Request ที่ทำให้เกิด alert", url, facts([
       ["IP ต้นทาง", data.source_ip, true],
+      ["ประเทศ", req.country ? `${countryName(req.country)} (${req.country})` : ""],
+      ["ผู้ให้บริการ", req.provider],
+      ["อุปกรณ์", req.device ? `${req.device} (ตาม User-Agent ซึ่งผู้ส่งตั้งเองได้)` : ""],
       ["Host", req.host, true],
       ["กฎที่จับได้", req.rule, true],
       ["ข้อความกฎ", req.message],
@@ -892,6 +993,8 @@ function renderDetail(data) {
       ["User-Agent", req.user_agent, true],
     ])));
   }
+
+  if (data.cves?.length) parts.push(cveSection(data));
 
   const analysis = data.analysis;
   if (analysis) {
@@ -911,7 +1014,7 @@ function renderDetail(data) {
       ["ให้คนตรวจ", analysis.needs_human_review ? "ใช่" : ""],
       ["ที่มาของผล", how + copied],
     ])];
-    if (analysis.reasoning) children.push(el("p", "af-reasoning", analysis.reasoning));
+    if (analysis.reasoning) children.push(reasoningBlock(data.alert_id, analysis));
     parts.push(section("ผลวิเคราะห์ของ AI", ...children));
   } else {
     parts.push(section("ผลวิเคราะห์ของ AI", el("p", "af-muted", data.queued_at ? "อยู่ในคิว รอ AI วิเคราะห์" : "ยังไม่ได้ส่งให้ AI")));
