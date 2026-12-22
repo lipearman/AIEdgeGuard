@@ -6,7 +6,10 @@ be predictable, auditable and independent of model behaviour.
 
 Verdicts:
   approve           — within allowlist, confidence/severity ok, clamped duration,
-                      no recent enforced block for the same target (cooldown)
+                      no recent enforced block for the same target (cooldown),
+                      not a known user of our apps; softened for automation
+                      (short, and a rate limit unless the source is clearly
+                      foreign: see auto_guard in policy.yaml)
   pending_approval  — policy wants a human (protected range, low confidence,
                       unknown attack type, unsupported action, cooldown hit)
   deny              — action outside the allowlist entirely
@@ -46,6 +49,23 @@ def _ip_in_ranges(ip: str, ranges: list[str]) -> bool:
     return any(addr in ipaddress.ip_network(r) for r in ranges)
 
 
+def soften_for_auto(
+    action: str, duration: int, country: str, guard: dict, checks: list
+) -> tuple[str, int]:
+    cap = int(guard.get("auto_max_duration_seconds") or 900)
+    if duration > cap:
+        duration = cap
+        checks.append(f"automatic duration capped at {cap}s")
+    soft = {str(c).upper() for c in (guard.get("rate_limit_countries") or ["TH"])}
+    cc = str(country or "").strip().upper()
+    if action == "temporary_ip_block" and (not cc or cc in soft):
+        action = "rate_limit"
+        checks.append(
+            f"country {cc or 'unknown'}: block softened to rate_limit"
+        )
+    return action, duration
+
+
 def resolve_target(proposal: dict, source_ip: str) -> str:
     """The IP a proposal would act on (well-formed IP, else the event source).
 
@@ -71,6 +91,8 @@ def evaluate(
     recent_same_target: int = 0,
     needs_human_review: bool = False,
     prompt_injection_suspected: bool = False,
+    known_user_hits: int | None = 0,
+    country: str = "",
 ) -> Decision:
     """Evaluate one AI proposal against the policy. Pure and deterministic."""
     policy = load_policy()
@@ -131,6 +153,34 @@ def evaluate(
             checks=checks,
         )
     checks.append(f"target={target} is external")
+
+    # 3b. a source that has really been using our apps is most likely a person
+    #     whose request tripped the WAF, not an attacker: a human decides.
+    guard = policy.get("auto_guard") or {}
+    min_hits = int(guard.get("known_user_min_hits") or 20)
+    days = int(guard.get("known_user_window_days") or 7)
+    if known_user_hits is None:
+        checks.append("known-user check unavailable")
+        return Decision(
+            "pending_approval",
+            "could not check this IP's request history — human review",
+            action=action,
+            target=target,
+            duration_seconds=duration,
+            checks=checks,
+        )
+    if known_user_hits >= min_hits:
+        checks.append(f"known user: {known_user_hits} successful requests in {days}d")
+        return Decision(
+            "pending_approval",
+            f"{target} made {known_user_hits} successful requests to our apps in "
+            f"{days} days — likely a real user, human review",
+            action=action,
+            target=target,
+            duration_seconds=duration,
+            checks=checks,
+        )
+    checks.append(f"known user: {known_user_hits} < {min_hits} successful requests")
 
     if needs_human_review or prompt_injection_suspected:
         return Decision(
@@ -201,6 +251,10 @@ def evaluate(
             checks=checks,
         )
 
+    # 8. what runs without a human stays mild: short, and a rate limit rather
+    #    than a block unless the source is known to be abroad (home and mobile
+    #    users here may share one address through the carrier's NAT).
+    action, duration = soften_for_auto(action, duration, country, guard, checks)
     return Decision(
         "approve",
         "policy allows automated response (L1) for this proposal",

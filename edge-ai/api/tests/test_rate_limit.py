@@ -61,8 +61,10 @@ class RateLimitPolicyTests(unittest.TestCase):
         )
         self.assertEqual(
             self.evaluate(proposal={"action_type": "rate_limit", "duration_seconds": 99999}).duration_seconds,
-            3600,
+            900,  # max_duration_seconds 3600, then the automatic cap
         )
+        held = self.evaluate(confidence=0.3, proposal={"action_type": "rate_limit", "duration_seconds": 99999})
+        self.assertEqual(held.duration_seconds, 3600)  # a human may still approve up to the max
 
     def test_cooldown_message_names_the_action(self):
         d = self.evaluate(recent_same_target=1)
@@ -121,7 +123,7 @@ class RateLimitExecutorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RateLimitDeciderTests(unittest.IsolatedAsyncioTestCase):
-    async def test_cooldown_counts_the_same_action(self):
+    async def test_cooldown_counts_every_enforcement(self):
         incident = {
             "alert_id": "x",
             "source_ip": "203.0.113.7",
@@ -136,17 +138,22 @@ class RateLimitDeciderTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(db, "list_analyzed_without_decision", return_value=[incident]),
             patch.object(db, "count_recent_blocks", return_value=0) as count,
+            patch.object(db, "count_known_user_hits", return_value=0),
             patch.object(db, "create_decision", return_value=1) as create,
             patch.object(defense, "execute_stored") as execute,
             patch.object(decider.settings, "defense_auto_execute", False),
         ):
             await decider.decide_pending_once()
-        self.assertEqual(count.await_args.kwargs["action"], "rate_limit")
+        # a block may be softened to a rate limit: both count for the cooldown
+        self.assertEqual(
+            sorted(c.kwargs["action"] for c in count.await_args_list),
+            ["rate_limit", "temporary_ip_block"],
+        )
         self.assertEqual(create.await_args.kwargs["action"], "rate_limit")
         self.assertEqual(create.await_args.kwargs["status"], "pending_approval")  # dry-run
         execute.assert_not_awaited()
 
-    async def test_non_enforcing_proposal_uses_block_cooldown(self):
+    async def test_non_enforcing_proposal_is_rejected(self):
         incident = {
             "alert_id": "y",
             "source_ip": "203.0.113.7",
@@ -156,11 +163,12 @@ class RateLimitDeciderTests(unittest.IsolatedAsyncioTestCase):
         }
         with (
             patch.object(db, "list_analyzed_without_decision", return_value=[incident]),
-            patch.object(db, "count_recent_blocks", return_value=0) as count,
-            patch.object(db, "create_decision", return_value=1),
+            patch.object(db, "count_recent_blocks", return_value=0),
+            patch.object(db, "count_known_user_hits", return_value=0),
+            patch.object(db, "create_decision", return_value=1) as create,
         ):
             await decider.decide_pending_once()
-        self.assertEqual(count.await_args.kwargs["action"], "temporary_ip_block")
+        self.assertEqual(create.await_args.kwargs["status"], "rejected")
 
 
 TRUSTED = throttle.parse_trusted("127.0.0.1/32,::1/128,172.30.42.1/32")

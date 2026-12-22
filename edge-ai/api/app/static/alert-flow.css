@@ -316,3 +316,12 @@ button { font: inherit; }
 .af-updates li { margin: 2px 0; }
 .af-updates li.major { color: var(--muted); }
 .af-updates p { margin: 4px 0 0; font-size: 12px; }
+.af-auto { margin: 0 0 12px; padding: 8px 14px; border: 1px solid color-mix(in srgb, #ef4444 50%, var(--line)); border-radius: 10px; background: color-mix(in srgb, #ef4444 8%, var(--card)); font-size: 13px; color: var(--ink); }
+.af-auto summary { cursor: pointer; font-weight: 600; color: #dc2626; }
+.af-auto ul { margin: 8px 0 4px; padding-left: 20px; }
+.af-auto li { margin: 3px 0; }
+.af-auto li:not(.active) { color: var(--muted); }
+.af-auto code { font-size: 12px; }
+.af-auto button { margin-left: 8px; padding: 2px 10px; border: 1px solid #dc2626; border-radius: 6px; background: transparent; color: #dc2626; font: inherit; font-size: 12px; cursor: pointer; }
+.af-auto button:disabled { cursor: default; opacity: .7; }
+.af-auto p { margin: 4px 0 0; font-size: 12px; }

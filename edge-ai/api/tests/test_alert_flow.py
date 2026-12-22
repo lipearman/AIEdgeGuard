@@ -156,6 +156,18 @@ class Recent(unittest.TestCase):
         old = {**data, "checked_at": "2026-12-18T00:00:00+00:00"}
         self.assertTrue(alert_flow.shape_updates(old, now)["stale"])
 
+    def test_auto_actions_mark_what_is_still_in_force(self):
+        from datetime import timedelta
+        now = datetime(2026, 12, 22, 12, tzinfo=UTC)
+        row = {"id": 1, "created_at": now, "executed_at": now - timedelta(minutes=5), "action": "rate_limit",
+               "target": "203.0.113.7", "duration_seconds": 900, "status": "executed",
+               "policy_reason": "r", "incident_alert_id": "a"}
+        rows = [row, {**row, "id": 2, "executed_at": now - timedelta(hours=1)},
+                {**row, "id": 3, "status": "reverted"}, {**row, "id": 4, "executed_at": None, "status": "failed"}]
+        out = alert_flow.shape_auto(rows, now)
+        self.assertEqual([x["active"] for x in out["items"]], [True, False, False, False])
+        self.assertEqual((out["active"], out["items"][0]["ends"]), (1, "2026-12-22T12:10:00+00:00"))
+
     def test_traffic_from_the_ip_is_summarised(self):
         t = datetime(2026, 12, 22, 9, 19, tzinfo=UTC)
         rows = [(t, "GET", "/phpinfo2.php", "h", 404, "", 54),

@@ -968,6 +968,79 @@ async function loadUpdates() {
 }
 loadUpdates();
 
+function authHeaders() {
+  const headers = { "X-EdgeGuard-Request": "1" };
+  const key = sessionStorage.getItem("opkey");
+  if (key && key !== "@session") headers["X-Operation-Key"] = key;
+  return headers;
+}
+
+const AUTO_ACTION = { temporary_ip_block: "บล็อก IP", rate_limit: "จำกัดอัตรา request" };
+
+// Actions the policy ran with no human (DEFENSE_AUTO_EXECUTE). Shown to signed-in
+// users for the last 7 days; one still in force can be lifted at once.
+async function loadAutoActions() {
+  const box = document.getElementById("af-auto");
+  let data;
+  try {
+    const response = await fetch(new URL("alert-flow/auto-actions", api), { headers: authHeaders(), credentials: "same-origin" });
+    if (!response.ok) return;
+    data = await response.json();
+  } catch {
+    return;
+  }
+  if (!data.items.length) { box.hidden = true; return; }
+  const open = box.querySelector("details")?.open;
+  box.replaceChildren();
+  const details = el("details");
+  details.open = Boolean(open ?? data.active);
+  details.append(el("summary", "", data.active
+    ? `ระบบดำเนินการเองอยู่ ${data.active} รายการ · 7 วันล่าสุด ${data.items.length} รายการ`
+    : `ระบบดำเนินการเอง 7 วันล่าสุด ${data.items.length} รายการ (หมดเวลาแล้วทั้งหมด)`));
+  const list = el("ul");
+  const fmt = (t) => new Date(t).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
+  for (const x of data.items) {
+    const li = el("li", x.active ? "active" : "");
+    const state = x.status === "reverted" ? "ยกเลิกแล้ว" : x.status === "failed" ? "ล้มเหลว" : x.active ? `ถึง ${fmt(x.ends)}` : "หมดเวลาแล้ว";
+    li.append(el("span", "", `${fmt(x.at)} · ${AUTO_ACTION[x.action] || x.action} `), el("code", "", x.target), el("span", "af-muted", ` · ${state}`));
+    if (x.active) {
+      const button = el("button", "", "ยกเลิกทันที");
+      button.type = "button";
+      button.addEventListener("click", () => revertAuto(x, button));
+      li.append(button);
+    }
+    list.append(li);
+  }
+  details.append(list, el("p", "af-muted", data.auto_execute
+    ? "ระบบบล็อกเองได้เฉพาะ IP ที่ไม่เคยใช้งานแอปจริง นานสุด 15 นาที IP ในไทยหรือไม่ทราบประเทศใช้การจำกัดอัตราแทน"
+    : "ตอนนี้ปิดการดำเนินการอัตโนมัติอยู่ (DEFENSE_AUTO_EXECUTE=false)"));
+  box.append(details);
+  box.hidden = false;
+}
+
+async function revertAuto(item, button) {
+  if (!confirm(`ยกเลิก${AUTO_ACTION[item.action] || item.action}ของ ${item.target} ตอนนี้เลยไหม?`)) return;
+  button.disabled = true;
+  button.textContent = "กำลังยกเลิก…";
+  try {
+    const response = await fetch(new URL(`decisions/${item.id}/revert`, api), {
+      method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, credentials: "same-origin",
+      body: JSON.stringify({ reason: "ยกเลิกจากหน้า Alert Flow" }),
+    });
+    if (!response.ok) {
+      const detail = response.status === 403 ? "ต้องเป็นผู้มีสิทธิ์ responder" : (await response.json().catch(() => ({}))).detail || response.status;
+      button.textContent = `ยกเลิกไม่สำเร็จ: ${detail}`;
+      return;
+    }
+  } catch {
+    button.textContent = "ยกเลิกไม่สำเร็จ: เชื่อมต่อไม่ได้";
+    return;
+  }
+  loadAutoActions();
+}
+loadAutoActions();
+setInterval(loadAutoActions, 60000);
+
 async function explain(alertId) {
   const headers = { "X-EdgeGuard-Request": "1" };
   const key = sessionStorage.getItem("opkey");
