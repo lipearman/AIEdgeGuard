@@ -2,7 +2,7 @@
 
     docker exec <api> python -m app.translate_cli preview
     docker exec <api> python -m app.translate_cli run --calls 120 --keep 60 --by <name>
-    docker exec <api> python -m app.translate_cli explain --source trivy --calls 30 --by <name>
+    docker exec <api> python -m app.translate_cli explain [--source trivy] --calls 50 --keep 0 --by <name>
 
 Analyses written before the prompt asked for Thai have English reasoning
 only. Most are repeats: tens of thousands of incidents share a few thousand
@@ -50,6 +50,17 @@ one item for every input id. The answer must be valid JSON: inside the strings
 use single quotes ' for quoting, never a bare double quote."""
 
 
+async def call_llm(system: str, content: str):
+    """One unattended call; after a provider error the client pauses calls
+    for a while, so wait that out (a few times) instead of giving up."""
+    for _ in range(5):
+        try:
+            return await ollama_client.chat_json(system, content, operator=False)
+        except LLMCoolingDown:
+            await asyncio.sleep(65)
+    raise LLMBudgetExceeded("LLM still cooling down after five waits")
+
+
 def unattended_limit() -> int:
     return settings.llm_daily_limit - settings.llm_operator_reserve - settings.llm_tools_reserve
 
@@ -92,7 +103,7 @@ def pack(rows, skip):
 
 async def translate(batch):
     content = json.dumps({"items": [{"id": i, "text": t} for i, t in enumerate(batch)]}, ensure_ascii=False)
-    raw = await ollama_client.chat_json(SYSTEM, content, operator=False)
+    raw = await call_llm(SYSTEM, content)
     out = {}
     items = raw.get("items") if isinstance(raw, dict) else None
     for item in items if isinstance(items, list) else []:
@@ -123,7 +134,7 @@ async def run(calls: int, keep: int, by: str) -> None:
         made += 1
         try:
             found = await translate(batch)
-        except (LLMBudgetExceeded, LLMCoolingDown) as exc:
+        except LLMBudgetExceeded as exc:
             print(f"stop: {exc}")
             break
         except (httpx.HTTPError, ValueError, TypeError) as exc:
@@ -149,22 +160,32 @@ async def run(calls: int, keep: int, by: str) -> None:
     print(f"done: {made} calls, {texts} texts, {incidents:,} incidents")
 
 
-NO_STEPS = "analysis ? 'reasoning' AND NOT analysis ? 'remediation'"
+NO_STEPS = ("analysis ? 'reasoning' AND NOT analysis ? 'remediation'"
+            " AND coalesce((analysis->>'explain_failed')::int, 0) < 2")
+SOURCES = ["trivy", "falco", "yara", "nuclei", "semgrep", "wazuh", "suricata", "crowdsec"]
 
 
 async def explain(sources: list[str], calls: int, keep: int, by: str) -> None:
     from app.alert_flow import EXPLAIN_SYSTEM  # the drawer's own prompt
 
     async with await db._connect() as conn:
+        # The texts on the most incidents first; the newest incident of each
+        # gives the context.
         rows = await (await conn.execute(f"""
-            SELECT DISTINCT ON (analysis->>'reasoning') analysis->>'reasoning', source, kind,
-                   analysis->>'attack_type', analysis->'recommended_action', analysis->>'reasoning_th'
-              FROM incidents WHERE {NO_STEPS} AND source = ANY(%s)
-             ORDER BY analysis->>'reasoning', id DESC""", (sources,))).fetchall()
-    print(f"{len(rows)} distinct texts to explain")
+            SELECT r, source, kind, attack_type, action, th FROM (
+              SELECT analysis->>'reasoning' AS r, source, kind,
+                     analysis->>'attack_type' AS attack_type,
+                     analysis->'recommended_action' AS action,
+                     analysis->>'reasoning_th' AS th,
+                     count(*) OVER (PARTITION BY analysis->>'reasoning') AS n,
+                     row_number() OVER (PARTITION BY analysis->>'reasoning' ORDER BY id DESC) AS k
+                FROM incidents WHERE {NO_STEPS} AND source = ANY(%s)) x
+             WHERE k = 1 ORDER BY n DESC LIMIT %s""", (sources, calls))).fetchall()
+    print(f"{len(rows)} distinct texts to explain this run")
     made = done = incidents = 0
+    stopped = False
     for reasoning, source, kind, attack_type, action, th in rows:
-        if made >= calls:
+        if made >= calls or stopped:
             break
         left = unattended_limit() - await used_today()
         if left <= keep:
@@ -174,17 +195,31 @@ async def explain(sources: list[str], calls: int, keep: int, by: str) -> None:
                               "reasoning": reasoning[:4000], "recommended_action": action},
                              ensure_ascii=False)
         raw = None
-        for _ in range(2):  # a stray quote breaks the JSON now and then
-            made += 1
+        failures = 0
+        while failures < 2 and made < calls:  # a stray quote breaks the JSON now and then
             try:
-                raw = await ollama_client.chat_json(EXPLAIN_SYSTEM, content, operator=False)
+                raw = await call_llm(EXPLAIN_SYSTEM, content)
+                made += 1
                 break
-            except (LLMBudgetExceeded, LLMCoolingDown) as exc:
+            except LLMBudgetExceeded as exc:
                 print(f"stop: {exc}")
-                made = calls
+                stopped = True
                 break
             except (httpx.HTTPError, ValueError, TypeError) as exc:
+                made += 1
+                failures += 1
                 print(f"call {made}: failed ({type(exc).__name__})")
+        if stopped:
+            break
+        if not isinstance(raw, dict) and failures >= 2:
+            # Twice unusable: mark it, so later runs move on to other texts.
+            async with await db._connect() as conn:
+                await conn.execute(f"""
+                    UPDATE incidents SET analysis = analysis || jsonb_build_object(
+                           'explain_failed', coalesce((analysis->>'explain_failed')::int, 0) + 1)
+                     WHERE {NO_STEPS} AND source = ANY(%s) AND analysis->>'reasoning' = %s""",
+                    (sources, reasoning))
+                await conn.commit()
         if not isinstance(raw, dict):
             continue
         patch = {}
@@ -224,8 +259,8 @@ async def main(argv: list[str]) -> None:
     p.add_argument("--keep", type=_count, default=60)
     p.add_argument("--by", required=True)
     p = sub.add_parser("explain")
-    p.add_argument("--source", action="append", required=True,
-                   choices=["trivy", "falco", "yara", "nuclei", "semgrep", "wazuh", "suricata", "crowdsec"])
+    p.add_argument("--source", action="append", choices=SOURCES,
+                   help="repeatable; every source when left out")
     p.add_argument("--calls", type=_count, required=True)
     p.add_argument("--keep", type=_count, default=60)
     p.add_argument("--by", required=True)
@@ -233,7 +268,7 @@ async def main(argv: list[str]) -> None:
     if a.cmd == "preview":
         await preview()
     elif a.cmd == "explain":
-        await explain(a.source, a.calls, a.keep, a.by)
+        await explain(a.source or SOURCES, a.calls, a.keep, a.by)
     else:
         await run(a.calls, a.keep, a.by)
 
