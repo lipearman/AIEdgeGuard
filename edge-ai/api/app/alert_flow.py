@@ -117,6 +117,9 @@ RECENT_LIMIT = 40
 # The panel can be narrowed to the sensors or the outcome picked on the flow.
 SOURCE_FILTER = "(%(sources)s::text[] IS NULL OR source = ANY(%(sources)s))"
 SEVERITY_FILTER = "(%(severity)s::text IS NULL OR severity = %(severity)s)"
+# Or to one kind, such as the WAF blocks among the CrowdSec alerts.
+KIND_FILTER = "(%(kind)s::text IS NULL OR kind = %(kind)s)"
+Kind = Literal["all", "waf"]
 _RECENT_COLUMNS = (
     "inc.id, inc.alert_id, inc.created_at, inc.source, inc.kind, inc.severity, inc.reason, "
     + OUTCOME_SQL + " AS outcome, inc.source_ip"
@@ -134,20 +137,20 @@ def _with_detail(sql):
 RECENT_SQL = _with_detail(_FLOW_TEMPLATE.format(
     inc_where=f"""id IN (
         SELECT id FROM incidents
-         WHERE ({IN_WINDOW}) AND {SEVERITY_FILTER} AND {SOURCE_FILTER}
+         WHERE ({IN_WINDOW}) AND {SEVERITY_FILTER} AND {SOURCE_FILTER} AND {KIND_FILTER}
          ORDER BY id DESC LIMIT %(limit)s)""",
     columns=_RECENT_COLUMNS,
     tail="ORDER BY inc.id DESC",
 ))
 SEVERITY_SQL = f"""
 SELECT severity, count(*) FROM incidents
- WHERE ({IN_WINDOW}) AND {SOURCE_FILTER}
+ WHERE ({IN_WINDOW}) AND {SOURCE_FILTER} AND {KIND_FILTER}
  GROUP BY 1
 """
 # With an outcome: every incident in the window needs its outcome first, as the
 # totals do, before the newest that match can be picked.
 RECENT_BY_OUTCOME_SQL = _with_detail(_FLOW_TEMPLATE.format(
-    inc_where=f"({IN_WINDOW}) AND {SEVERITY_FILTER} AND {SOURCE_FILTER}",
+    inc_where=f"({IN_WINDOW}) AND {SEVERITY_FILTER} AND {SOURCE_FILTER} AND {KIND_FILTER}",
     columns=_RECENT_COLUMNS,
     tail=f"WHERE {OUTCOME_SQL} = %(outcome)s ORDER BY inc.id DESC LIMIT %(limit)s",
 ))
@@ -374,6 +377,7 @@ async def alert_flow_recent(
     severity: Severity = "all",
     source: list[str] = Query(default=[], max_length=20),
     outcome: str | None = None,
+    kind: Kind = "all",
 ):
     """The newest alerts for the Incoming alerts panel, newest first."""
     response.headers["Cache-Control"] = "no-store"
@@ -388,6 +392,7 @@ async def alert_flow_recent(
         "severity": None if severity == "all" else severity,
         "sources": [s[:64] for s in source] or None,
         "outcome": outcome,
+        "kind": None if kind == "all" else kind,
         "limit": RECENT_LIMIT,
     }
     by_outcome = outcome is not None

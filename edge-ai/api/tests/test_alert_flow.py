@@ -118,6 +118,8 @@ class Recent(unittest.TestCase):
         self.assertIn("source = ANY(%(sources)s)", alert_flow.SEVERITY_SQL)
         self.assertIn(alert_flow.OUTCOME_SQL + " = %(outcome)s", alert_flow.RECENT_BY_OUTCOME_SQL)
         self.assertIn("LIMIT %(limit)s", alert_flow.RECENT_BY_OUTCOME_SQL)
+        for sql in (alert_flow.RECENT_SQL, alert_flow.SEVERITY_SQL, alert_flow.RECENT_BY_OUTCOME_SQL):
+            self.assertIn("kind = %(kind)s", sql)
         out = alert_flow.shape_recent([], None, "all", datetime(2026, 12, 22, tzinfo=UTC))
         self.assertIsNone(out["counts"])
 

@@ -691,7 +691,7 @@ const feedList = document.getElementById("af-feed-list");
 const feedSub = document.getElementById("af-feed-sub");
 const feedLive = document.getElementById("af-live");
 const pauseButton = document.getElementById("af-pause");
-const feed = { severity: "all", paused: false, seen: new Set(), timer: null, busy: false };
+const feed = { severity: "all", waf: false, paused: false, seen: new Set(), timer: null, busy: false };
 
 function alertRow(item, fresh) {
   const li = el("li");
@@ -782,21 +782,27 @@ async function loadFeed() {
       for (const key of group?.members || [f.key]) query.append("source", key);
     }
     if (f?.type === "outcome") query.set("outcome", f.key);
+    if (feed.waf) query.set("kind", "waf");
     const response = await fetch(new URL(`alert-flow/recent?${query}`, api), { signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     const first = feed.seen.size === 0;
     const rows = data.items.map((item) => alertRow(item, !first && !feed.seen.has(item.id)));
     feed.seen = new Set(data.items.map((item) => item.id));
-    if (!rows.length) rows.push(el("li", "af-feed-empty", feed.filter ? "ไม่มี alert ที่ตรงกับตัวกรองในช่วงนี้" : "ยังไม่มี alert ในช่วงนี้"));
+    if (!rows.length) {
+      const text = feed.waf
+        ? `WAF ไม่ได้บล็อก request ใดใน ${WINDOW_TEXT[state.window]} ลองเปลี่ยนช่วงเป็น 7 วัน หรือทั้งหมด`
+        : feed.filter ? "ไม่มี alert ที่ตรงกับตัวกรองในช่วงนี้" : "ยังไม่มี alert ในช่วงนี้";
+      rows.push(el("li", "af-feed-empty", text));
+    }
     feedList.replaceChildren(...rows);
     // Counts by severity come with the list, except for an outcome filter:
     // then the outcome's total comes from the flow itself.
     let shown = null;
     if (data.counts) shown = feed.severity === "all" ? data.counts.all : data.counts[feed.severity];
-    else if (feed.severity === "all") shown = filterCount();
+    else if (feed.severity === "all" && !feed.waf) shown = filterCount();
     const lead = shown === null ? `ล่าสุด ${fmt(data.items.length)} รายการ` : `${fmt(shown)} รายการ`;
-    feedSub.textContent = `${lead} ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
+    feedSub.textContent = `${feed.waf ? "WAF บล็อก " : ""}${lead} ใน ${WINDOW_TEXT[state.window]} · ใหม่สุดอยู่บน · สถานะคือสิ่งที่ระบบทำแล้ว`;
     for (const button of document.querySelectorAll("[data-severity]")) {
       const key = button.dataset.severity;
       const n = data.counts && (key === "all" ? data.counts.all : data.counts[key]);
@@ -988,6 +994,13 @@ for (const button of document.querySelectorAll("[data-severity]")) {
     loadFeed();
   });
 }
+const wafButton = document.getElementById("af-waf");
+wafButton.addEventListener("click", () => {
+  feed.waf = !feed.waf;
+  wafButton.setAttribute("aria-pressed", String(feed.waf));
+  feed.seen = new Set();
+  loadFeed();
+});
 pauseButton.addEventListener("click", () => {
   feed.paused = !feed.paused;
   pauseButton.setAttribute("aria-pressed", String(feed.paused));

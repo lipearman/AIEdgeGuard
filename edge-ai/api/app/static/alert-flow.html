@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#0e131b" />
     <title>Alert Flow — AIEdgeGuard</title>
     <link rel="stylesheet" href="static/fonts/mission-fonts.css" />
-    <script src="static/alert-flow-theme.js?v=14"></script>
-    <link rel="stylesheet" href="static/alert-flow.css?v=14" />
-    <script src="static/alert-flow-hud.js?v=14" defer></script>
-    <script src="static/alert-flow.js?v=14" defer></script>
+    <script src="static/alert-flow-theme.js?v=15"></script>
+    <link rel="stylesheet" href="static/alert-flow.css?v=15" />
+    <script src="static/alert-flow-hud.js?v=15" defer></script>
+    <script src="static/alert-flow.js?v=15" defer></script>
   </head>
   <body>
     <header class="af-header">
@@ -71,12 +71,15 @@
         <span id="af-filter-text"></span>
         <button type="button" id="af-filter-clear" aria-label="ล้างตัวกรอง" title="ล้างตัวกรอง">✕</button>
       </div>
+      <div class="af-feed-tools">
       <div class="af-segment af-sev" role="group" aria-label="ระดับความรุนแรง">
         <button type="button" data-severity="all" aria-pressed="true">ทั้งหมด</button>
         <button type="button" data-severity="critical" aria-pressed="false">Crit</button>
         <button type="button" data-severity="high" aria-pressed="false">High</button>
         <button type="button" data-severity="medium" aria-pressed="false">Med</button>
         <button type="button" data-severity="low" aria-pressed="false">Low</button>
+      </div>
+        <button type="button" class="af-waf" id="af-waf" aria-pressed="false" title="แสดงเฉพาะ request ที่ WAF บล็อก พร้อม IP และ URL">WAF</button>
       </div>
       <ol class="af-feed-list" id="af-feed-list" aria-live="polite"></ol>
     </aside>
