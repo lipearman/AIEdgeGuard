@@ -235,7 +235,8 @@ function draw() {
   const cx = core.left + core.width / 2 - base.left;
   const cy = core.top + core.height / 2 - base.top;
   const outer = core.width / 2;
-  const inner = core.width * 0.36;
+  // Lines end under the dial's arc ring.
+  const inner = core.width * 0.42;
   const total = Math.max(data.total, 1);
   const width = (n) => (n ? 2 + 26 * Math.sqrt(n / total) : 0);
   state.width = width;
@@ -471,6 +472,7 @@ motionButton.addEventListener("click", () => {
   applyMotion();
   draw();
   applyFocus();
+  AlertHud.restart();
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.locked) { state.locked = false; setFocus(null); }
@@ -481,6 +483,8 @@ themeButton.addEventListener("click", () => {
   localStorage.setItem("af-theme", theme() === "dark" ? "light" : "dark");
   applyTheme();
   redraw();
+  AlertHud.restyle();
+  hudUpdate();
 });
 // Redraw whenever the stage changes size: the window, the fonts arriving, the layout.
 let resizeTimer;
@@ -534,6 +538,7 @@ function launch(kind, groups) {
 }
 
 function arrive(dot) {
+  if (dot.kind === "in") AlertHud.kick();
   const target = dot.kind === "in"
     ? document.querySelector(".af-core")
     : outcomeList.querySelector(`[data-outcome="${CSS.escape(dot.key)}"]`);
@@ -600,6 +605,7 @@ async function poll() {
     if (events.reset || !state.data) return;
     launch("in", events.arrived);
     launch("out", events.settled);
+    hudNote(events);
     if (events.arrived.length || events.settled.length) {
       refreshSoon();
       feedSoon();
@@ -610,6 +616,55 @@ async function poll() {
 }
 setInterval(poll, POLL_MS);
 poll();
+
+// The engine dial shows what the system is doing now, from the live events:
+// an outcome that just landed outranks AI work, which outranks new arrivals.
+// A state holds for at least 5 seconds unless a higher one comes in.
+const HUD_TEXT = {
+  watching: "เฝ้าระวัง · ไม่มีเหตุการณ์ใหม่ในช่วงนี้",
+  incoming: "กำลังรับเหตุการณ์ใหม่",
+  analyzing: "AI กำลังวิเคราะห์",
+  degraded: "AI วิเคราะห์ไม่จบ (โควตา หมดเวลา หรือตอบผิด)",
+  contained: "ระบบเพิ่งบล็อกหรือหน่วงสำเร็จ",
+  needs_you: "มีคำขอใหม่รอคุณอนุมัติ",
+};
+const HUD_RANK = ["watching", "incoming", "analyzing", "degraded", "contained", "needs_you"];
+const AI_DONE = new Set(["no_action", "proposed_only", "policy_stopped"]);
+const hud = { recent: [], state: "watching", since: 0, el: document.getElementById("af-state") };
+
+function hudNote(events) {
+  const at = Date.now();
+  for (const g of events.arrived) hud.recent.push({ k: "in", n: g.n, at });
+  for (const g of events.settled) hud.recent.push({ k: g.outcome, n: g.n, at });
+  hudUpdate();
+}
+
+function hudUpdate() {
+  const now = Date.now();
+  hud.recent = hud.recent.filter((e) => now - e.at <= 60000);
+  const sum = (ms, test) => hud.recent.reduce((s, e) => s + (now - e.at <= ms && test(e.k) ? e.n : 0), 0);
+  const perMin = sum(60000, (k) => k === "in");
+  const queued = state.data?.outcomes.find((o) => o.key === "queued")?.count || 0;
+  let next = "watching";
+  if (sum(15000, (k) => k === "needs_you")) next = "needs_you";
+  else if (sum(15000, (k) => k === "contained")) next = "contained";
+  else if (sum(15000, (k) => k === "ai_skipped")) next = "degraded";
+  else if (sum(12000, (k) => AI_DONE.has(k)) || queued > 0) next = "analyzing";
+  else if (sum(10000, (k) => k === "in")) next = "incoming";
+  if (next !== hud.state && now - hud.since < 5000 && HUD_RANK.indexOf(next) < HUD_RANK.indexOf(hud.state)) next = hud.state;
+  if (next !== hud.state) { hud.state = next; hud.since = now; }
+  AlertHud.set(hud.state, Math.min(1, Math.log10(1 + perMin) / 2));
+  const meta = AlertHud.STATES[hud.state];
+  document.getElementById("af-engine").style.setProperty("--hud", theme() === "dark" ? meta.dark : meta.light);
+  let text = HUD_TEXT[hud.state];
+  if (hud.state === "analyzing" && queued) text += ` · รอในคิว ${fmt(queued)}`;
+  if (perMin && hud.state !== "watching") text += ` · เข้า ${fmt(perMin)} รายการ/นาที`;
+  if (hud.el.textContent !== text) hud.el.textContent = text;
+  hud.el.title = "ขั้นตอน: AI วิเคราะห์ → Policy → คนอนุมัติ";
+}
+AlertHud.init(document.getElementById("af-hud"), { motion: motionOn, dark: () => theme() === "dark" });
+setInterval(hudUpdate, 1000);
+hudUpdate();
 
 // Incoming alerts: the newest alerts, newest first, with what the system did
 // with each one so far. New rows flash in; the pause button freezes the list.

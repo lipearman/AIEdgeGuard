@@ -91,7 +91,6 @@ button { font: inherit; }
 .af-links .live-dot { filter: drop-shadow(0 0 5px currentColor); }
 .af-links .live-label { font: 600 12px/1 "Barlow Condensed", sans-serif; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
 .af-links .live-dot[data-dim] { opacity: .15; }
-.af-core.af-hit::after { content: ""; position: absolute; inset: 18%; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); animation: af-hit .7s ease-out; pointer-events: none; }
 .af-item.af-hit .num { display: inline-block; animation: af-bump .7s ease-out; }
 @keyframes af-hit { from { transform: scale(.9); opacity: .9; } to { transform: scale(1.25); opacity: 0; } }
 @keyframes af-bump { 0% { transform: scale(1); } 30% { transform: scale(1.25); } 100% { transform: scale(1); } }
@@ -141,19 +140,10 @@ button { font: inherit; }
 .af-total { display: grid; justify-items: center; }
 .af-total strong { font: 700 clamp(30px, 4.4vh, 46px)/1 "Barlow Condensed", sans-serif; }
 .af-total span { color: var(--muted); font-size: 13px; }
-.af-core { position: relative; width: clamp(150px, 26vh, 250px); height: clamp(150px, 26vh, 250px); display: grid; place-items: center; }
-.af-rings { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.af-rings circle { fill: none; transform-origin: 100px 100px; }
-.ring-outer { stroke: var(--ring-outer); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 0.01 7.4; animation: af-spin 90s linear infinite; }
-.ring-mid { stroke: var(--ring-mid); stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 0.01 6.2; animation: af-spin 50s linear infinite reverse; }
-.ring-inner { stroke: var(--ring-inner); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 0.01 4.6; fill: var(--core); animation: af-spin 70s linear infinite; }
-.scan { stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 70 433; opacity: .75; animation: af-spin 7s linear infinite; }
-.af-glow {
-  position: absolute; width: 96px; height: 96px; border-radius: 50%;
-  background: radial-gradient(circle, rgb(37 99 235 / 22%) 0, rgb(37 99 235 / 6%) 55%, transparent 72%);
-  animation: af-pulse 3.2s ease-in-out infinite;
-}
-.af-shield { position: relative; width: 28%; height: auto; aspect-ratio: 32 / 36; fill: var(--shield); stroke: var(--shield-mark); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.af-core { position: relative; width: clamp(170px, 30vh, 280px); height: clamp(170px, 30vh, 280px); display: grid; place-items: center; }
+.af-hud { display: block; }
+.af-state { display: inline-flex; align-items: center; gap: 7px; max-width: 30ch; text-align: center; line-height: 1.4; }
+.af-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--hud, var(--accent)); box-shadow: 0 0 8px var(--hud, var(--accent)); }
 @keyframes af-spin { to { transform: rotate(360deg); } }
 @keyframes af-pulse { 0%, 100% { transform: scale(.85); opacity: .7; } 50% { transform: scale(1.15); opacity: 1; } }
 .af-engine small { color: var(--muted); font-size: 12px; }
@@ -267,8 +257,7 @@ button { font: inherit; }
   .af-engine { justify-self: center; }
   .af-outcomes small { white-space: normal; }
   .af-outcomes .label { white-space: normal; }
-  .af-core { width: 120px; height: 120px; }
-  .af-shield { width: 34px; }
+  .af-core { width: 150px; height: 150px; }
   .af-sources { gap: 6px; }
 }
 .af-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
