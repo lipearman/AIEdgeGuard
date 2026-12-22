@@ -118,6 +118,8 @@ button { font: inherit; }
 }
 .af-sources strong { display: block; font-weight: 600; font-size: 15px; }
 .af-sources small, .af-outcomes small { display: block; color: var(--muted); font-size: 12px; }
+.af-sources .source-text { min-width: 0; }
+.af-sources .source-desc { font-size: 11.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); opacity: .72; }
 
 .af-outcomes .af-item { align-items: flex-start; padding: 3px 6px; }
 /* Compact outcomes so the flow keeps the width: one-line subtitles (the full
