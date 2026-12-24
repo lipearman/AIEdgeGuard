@@ -92,6 +92,12 @@ let kind = "requests",
   agentStatus = {},
   searchTimer;
 
+function llmLabel(health) {
+  const host = String(health.llm_provider || "");
+  if (!host || host === "ollama") return host ? "LLM · Ollama" : "LLM";
+  const name = host.replace(/^api\./, "").split(".")[0];
+  return "LLM · " + (name === "xkiro" ? "xKiro" : name);
+}
 async function request(path, options = {}, controller = new AbortController()) {
   let timedOut = false;
   const timer = setTimeout(
@@ -190,7 +196,7 @@ async function loadSummary() {
   const results = await Promise.allSettled(paths.map((path) => request(path)));
   const health = results[0].status === "fulfilled" ? results[0].value : {};
   $("serviceStatus").replaceChildren(
-    ...["ollama", "crowdsec", "redis", "postgres"].map((name) => {
+    ...["llm", "crowdsec", "redis", "postgres"].map((name) => {
       const n = node("span");
       const known = Object.hasOwn(health, name);
       n.append(
@@ -198,7 +204,9 @@ async function loadSummary() {
         node(
           "span",
           "",
-          name + " · " + (known ? String(health[name]) : "unavailable"),
+          (name === "llm" ? llmLabel(health) : name) +
+            " · " +
+            (known ? String(health[name]) : "unavailable"),
         ),
       );
       n.title = known ? String(health[name]) : "unavailable";

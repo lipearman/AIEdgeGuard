@@ -72,7 +72,7 @@ def run():
                     return
                 if path == "/health":
                     data = {
-                        "ollama": "ok",
+                        "llm": "ok",
                         "crowdsec": "ok",
                         "redis": "ok",
                         "postgres": "ok",

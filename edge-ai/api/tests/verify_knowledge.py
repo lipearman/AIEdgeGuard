@@ -270,7 +270,7 @@ def run():
                     data={"revision":0,"current":None,"memory":{"state":"unreviewed"},"items":[],"page":1,"pages":1,"total":0,"identity_scope":"Self-reported fixture operator"}
                 elif path == "/health":
                     data = {
-                        k: "ok" for k in ("ollama", "redis", "postgres", "crowdsec")
+                        k: "ok" for k in ("llm", "redis", "postgres", "crowdsec")
                     }
                 elif path.endswith("/visibility"):
                     data = {"layers": {}}

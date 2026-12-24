@@ -295,7 +295,7 @@ def run(drift=False):
                     )
                 elif path == "/health":
                     data = {
-                        k: "ok" for k in ("ollama", "redis", "postgres", "crowdsec")
+                        k: "ok" for k in ("llm", "redis", "postgres", "crowdsec")
                     }
                 elif path.endswith("/visibility"):
                     data = {"layers": {}}

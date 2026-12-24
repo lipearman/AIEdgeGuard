@@ -16,6 +16,7 @@ Safety invariants:
 import asyncio
 import json
 import secrets
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -35,7 +36,7 @@ from app import alert_flow, arena, comparison, live_feed
 from app import containment, identity, signoffs
 from app.agents.analysis import AnalysisResult, analyze_event
 from app.config import settings
-from app.integrations import crowdsec_client, dashboard_db, db, ollama_client
+from app.integrations import crowdsec_client, dashboard_db, db, ollama_client, openai_client
 
 EVENT_STREAM = "edge:events"
 _background: list[asyncio.Task] = []
@@ -75,7 +76,9 @@ async def lifespan(app: FastAPI):
         _background.append(asyncio.create_task(detection.run()))
     if settings.decide_enabled:
         _background.append(asyncio.create_task(decider.run()))
-    if settings.learning_enabled:
+    if settings.learning_enabled and settings.external_llm:
+        sys.stderr.write(f"[learning] not started: {ollama_client.EMBEDDINGS_UNAVAILABLE}\n")
+    elif settings.learning_enabled:
         _background.append(asyncio.create_task(learning.run()))
     yield
     for task in _background:
@@ -259,7 +262,7 @@ async def mission_alias():
 @app.get("/health")
 async def health() -> dict:
     status = {
-        "ollama": "unknown",
+        "llm": "unknown",
         "crowdsec": "unknown",
         "redis": "unknown",
         "postgres": "unknown",
@@ -267,7 +270,7 @@ async def health() -> dict:
 
     try:
         models = await ollama_client.list_models()
-        status["ollama"] = (
+        status["llm"] = (
             "ok"
             if settings.active_model in models
             else (
@@ -275,7 +278,11 @@ async def health() -> dict:
             )
         )
     except Exception as exc:  # noqa: BLE001 — health must not raise
-        status["ollama"] = f"error: {exc}"
+        status["llm"] = f"error: {exc}"
+    # Which service answered: the external provider host, or the local Ollama.
+    status["llm_provider"] = (
+        openai_client.metadata()["provider_host"] if settings.external_llm else "ollama"
+    )
 
     try:
         await crowdsec_client.list_alerts(limit=1)
@@ -515,7 +522,7 @@ async def learning_stats() -> dict:
         **stats,
         "model": settings.embedding_model,
         "dim": settings.embedding_dim,
-        "enabled": settings.learning_enabled,
+        "enabled": settings.learning_enabled and not settings.external_llm,
     }
 
 
@@ -672,7 +679,7 @@ async def agents_status() -> dict:
         "learning": {
             "implemented": True,
             "mode": f"pgvector ({settings.embedding_model}, {settings.embedding_dim}d)"
-            if settings.learning_enabled
+            if settings.learning_enabled and not settings.external_llm
             else "off",
         },
     }

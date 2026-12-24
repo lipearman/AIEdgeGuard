@@ -74,8 +74,20 @@ async def list_models() -> list[str]:
     return [m["name"] for m in data.get("models", [])]
 
 
+EMBEDDINGS_UNAVAILABLE = (
+    "Embeddings need a local Ollama, which is not used with an external LLM "
+    "provider; configure an embedding provider before enabling learning"
+)
+
+
 async def embed(text: str) -> list[float]:
-    """Embedding via the host Ollama (e.g. nomic-embed-text, 768 dims)."""
+    """Embedding via the host Ollama (e.g. nomic-embed-text, 768 dims).
+
+    With an external LLM there is no local Ollama, and the provider may offer no
+    embeddings, so refuse instead of calling a host that is no longer used.
+    """
+    if settings.external_llm:
+        raise RuntimeError(EMBEDDINGS_UNAVAILABLE)
     payload = {"model": settings.embedding_model, "prompt": text[:4000]}
     async with httpx.AsyncClient(timeout=60.0) as client:
         resp = await client.post(f"{settings.ollama_url}/api/embeddings", json=payload)

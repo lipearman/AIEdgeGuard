@@ -207,9 +207,15 @@ function renderAgents(agents) {
     ? "POLICY-APPROVED AUTOMATIC RESPONSE"
     : "HUMAN APPROVAL REQUIRED";
 }
+function llmLabel(health) {
+  const host = String(health.llm_provider || "");
+  if (!host || host === "ollama") return host ? "LLM · Ollama" : "LLM";
+  const name = host.replace(/^api\./, "").split(".")[0];
+  return "LLM · " + (name === "xkiro" ? "xKiro" : name);
+}
 function renderHealth(health) {
   const names = [
-    ["ollama", "chip"],
+    ["llm", "chip"],
     ["crowdsec", "shield"],
     ["redis", "network"],
     ["postgres", "database"],
@@ -224,7 +230,7 @@ function renderHealth(health) {
       circle.append(icon(ic));
       n.append(
         circle,
-        el("strong", "", name),
+        el("strong", "", name === "llm" ? llmLabel(health) : name),
         el("small", ok ? "" : "off", ok ? "Online" : "Unavailable"),
       );
       n.title = String(health[name] || "unknown");
