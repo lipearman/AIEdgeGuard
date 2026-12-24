@@ -72,7 +72,7 @@
       $("triageConfigStatus").textContent =
         (data.external_host
           ? "External AI: " + data.external_host + " (redacted input)"
-          : "Local Ollama") +
+          : "Local model") +
         " · cache " +
         data.cache_ttl / 60 +
         " min · model selection applies to this session only";

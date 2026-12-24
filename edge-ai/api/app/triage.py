@@ -175,7 +175,7 @@ async def config():
     try:
         models = await ollama_client.list_models()
     except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(503, "Ollama unavailable; retry model settings") from exc
+        raise HTTPException(503, "Model list unavailable; retry model settings") from exc
     return {
         "default_model": settings.active_model,
         "external_host": openai_client.metadata()["provider_host"]
@@ -375,7 +375,7 @@ async def report_stream(context, model, language, key, cached):
                 {
                     "message": str(exc)
                     if isinstance(exc, ValueError)
-                    else "Ollama unavailable or timed out. Retry analysis."
+                    else "AI model unavailable or timed out. Retry analysis."
                 },
             )
         finally:
@@ -398,7 +398,7 @@ async def triage(body: TriageInput, x_operation_key: str | None = Header(None)):
     if model != settings.active_model:
         choices = await config()
         if model not in choices["models"]:
-            raise HTTPException(422, "Select an installed Ollama model")
+            raise HTTPException(422, "Select an available model")
     key = cache_key(context, body.language, model)
     cached = None if body.bypass_cache else await cache_read(key)
     # Read-only visitors may replay cached reports; running the model is an

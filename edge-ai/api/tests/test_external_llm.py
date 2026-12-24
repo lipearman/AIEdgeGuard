@@ -350,3 +350,44 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoLocalOllamaTests(unittest.IsolatedAsyncioTestCase):
+    """With an external provider the local Ollama is never called."""
+
+    async def test_embeddings_are_refused_without_a_request(self):
+        calls = []
+
+        class Client:
+            def __init__(self, *a, **k):
+                calls.append("client")
+
+        with external(), patch.object(ollama_client.httpx, "AsyncClient", Client):
+            with self.assertRaisesRegex(RuntimeError, "embedding provider"):
+                await ollama_client.embed("text")
+        self.assertEqual(calls, [])
+
+    async def test_health_names_the_external_provider(self):
+        from app import main
+
+        with (
+            external(),
+            patch.object(ollama_client, "list_models", AsyncMock(return_value=["fixture/model"])),
+            patch.object(main.crowdsec_client, "list_alerts", AsyncMock(return_value=[])),
+            patch.object(main.aioredis, "from_url", side_effect=OSError("skip")),
+            patch.object(main.db, "pool", None, create=True),
+        ):
+            status = await main.health()
+        self.assertEqual(status["llm"], "ok")
+        self.assertEqual(status["llm_provider"], "llm.example")
+        self.assertNotIn("ollama", status)
+
+    async def test_learning_reports_off_with_external_provider(self):
+        from app import main
+
+        with (
+            external(learning_enabled=True),
+            patch.object(main.db, "embedding_stats", AsyncMock(return_value={"embedded": 0, "eligible": 0})),
+        ):
+            stats = await main.learning_stats()
+        self.assertFalse(stats["enabled"])
