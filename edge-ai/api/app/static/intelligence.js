@@ -63,6 +63,43 @@
       feedBusy = false;
     }
   }
+  async function retro() {
+    try {
+      const data = await api("/api/v1/intelligence/retro-hunt");
+      const status = !data.enabled
+        ? "ปิดอยู่ (INTELLIGENCE_ENABLED=false)"
+        : data.index_percent < 100
+          ? `กำลังทำดัชนีประวัติ ${data.index_percent}% · ผลด้านล่างยังไม่ครบ`
+          : `ตรวจแล้ว ${data.checked} CVE · เข้ารายการใหม่ ${data.checked_new} พบในประวัติ ${data.found_new} · ค้นล่าสุด ${date(data.last_hunt)}`;
+      $("retroStatus").classList.remove("error");
+      $("retroStatus").textContent = status;
+      const entries = data.items.map((row) => {
+        const article = n("article", undefined, "intel-entry");
+        const seen = [
+          row.software_findings ? `สแกนพบในซอฟต์แวร์ของเรา ${row.software_findings} ครั้ง` : "",
+          row.alerts ? `alert ${row.alerts} ครั้ง` : "",
+        ].filter(Boolean);
+        article.append(
+          cveLink(row.cve),
+          n("h4", (row.new_entry ? "ใหม่ · " : "") + row.title),
+          n("p", `${seen.join(" · ")} · ${row.sources.join(", ")}`),
+          n("p", `พบ ${date(row.first_seen)} ถึง ${date(row.last_seen)} · เข้า KEV ${row.date_added}`),
+        );
+        return article;
+      });
+      const box = n("details");
+      box.open = data.items.some((row) => row.new_entry);
+      box.append(
+        n("summary", `CVE ที่ถูกใช้โจมตีจริงและพบในประวัติ ${data.total} รายการ` +
+          (data.total > entries.length ? ` (แสดง ${entries.length})` : "")),
+        ...entries,
+      );
+      $("retroResult").replaceChildren(...(data.total ? [box] : []));
+    } catch (error) {
+      $("retroStatus").textContent = "Retro-hunt unavailable: " + error.message;
+      $("retroStatus").classList.add("error");
+    }
+  }
   async function catalog() {
     catalogAbort?.abort();
     const controller = new AbortController();
@@ -468,6 +505,7 @@
     refresh: () =>
       Promise.all([
         feed(),
+        retro(),
         catalog(),
         behavior(),
         window.EdgeReviews.refreshStats(),

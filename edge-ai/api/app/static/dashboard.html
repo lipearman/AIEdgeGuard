@@ -19,7 +19,7 @@
     <script src="static/knowledge.js?v=20261121" defer></script>
     <link rel="stylesheet" href="static/knowledge.css?v=20261121" />
     <script src="static/epss.js?v=20261121" defer></script>
-    <script src="static/intelligence.js?v=20261206-cve" defer></script>
+    <script src="static/intelligence.js?v=20261227-retro" defer></script>
     <link rel="stylesheet" href="static/reviews.css?v=20261121" />
     <link rel="stylesheet" href="static/assets.css?v=20261121" />
     <script src="static/assets.js?v=20261121-cpe" defer></script>
@@ -33,7 +33,7 @@
     <script src="static/signoffs.js?v=20261207" defer></script>
     <script src="static/case-checks.js?v=20261207-signoff" defer></script>
     <script src="static/cases.js?v=20261122-checks" defer></script>
-    <script src="static/dashboard.js?v=20261224-llm" defer></script>
+    <script src="static/dashboard.js?v=20261227-retro" defer></script>
   </head>
   <body class="dashboard-page">
     <svg
@@ -459,6 +459,22 @@ Not generated</pre
           aria-labelledby="tab-intelligence"
           hidden
         >
+          <section class="epss-panel" aria-labelledby="retroTitle">
+            <div class="intel-heading">
+              <div>
+                <h3 id="retroTitle">Retro-hunt: exploited CVEs in our history</h3>
+                <p>
+                  CISA KEV · เมื่อมี CVE ใหม่ในรายการ ระบบค้น alert เก่าทั้งหมดให้เอง
+                </p>
+              </div>
+            </div>
+            <p class="intel-scope">
+              การพบ CVE ใน alert ไม่ได้แปลว่าโจมตีสำเร็จ และการไม่พบก็ไม่ได้แปลว่าไม่เคยโดน
+              เพราะเซนเซอร์อาจไม่มีกฎสำหรับ CVE นั้น
+            </p>
+            <p id="retroStatus" class="intel-status" role="status">Loading…</p>
+            <div id="retroResult"></div>
+          </section>
           <section class="epss-panel" aria-labelledby="epssTitle">
             <div class="intel-heading">
               <div>

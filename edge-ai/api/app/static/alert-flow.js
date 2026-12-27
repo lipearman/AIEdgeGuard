@@ -10,6 +10,7 @@ const SOURCES = {
   yara: ["YARA", "สแกนไฟล์หามัลแวร์", "#be123c", "YA"],
   nuclei: ["Nuclei", "สแกนช่องโหว่เว็บของเรา", "#4f46e5", "NU"],
   semgrep: ["Semgrep", "สแกนช่องโหว่ในโค้ด", "#15803d", "SG"],
+  kev: ["ค้นย้อนหลัง", "CVE ที่เพิ่งถูกใช้โจมตีจริง", "#a16207", "KV"],
 };
 const OUTCOMES = {
   contained: ["บล็อกหรือหน่วงแล้ว", "ระบบดำเนินการจริง", "#16a34a"],
@@ -834,6 +835,7 @@ const EXECUTION = {
   invalid_answer: "ข้าม: AI ตอบผิดรูปแบบ",
   lost_from_queue: "ข้าม: หลุดจากคิวนานเกินไป",
   skipped_own_infrastructure: "ไม่ส่ง AI: ต้นทางเป็นเครื่องของเราเอง",
+  retro_hunt: "ไม่ใช้ AI: ค้นจากประวัติด้วยโค้ด",
 };
 const DECISION_STATUS = {
   pending_approval: "รออนุมัติ",
