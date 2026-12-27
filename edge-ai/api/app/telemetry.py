@@ -191,6 +191,7 @@ async def visibility() -> dict:
     return {
         "layers": layers,
         "tools": tool_findings.status(datetime.now(UTC)),
+        "pipeline_test": tool_findings.pipeline_test(datetime.now(UTC)),
         "scope": "Network capture is limited to the sensor's configured interfaces"
         + (f" ({interface})" if interface else "")
         + "; no full LAN packet mirroring is implied.",

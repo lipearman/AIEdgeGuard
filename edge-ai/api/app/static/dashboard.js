@@ -184,6 +184,28 @@ function pathCopy(main, sub) {
   return n;
 }
 
+function pipelineTest(data) {
+  const n = node("span");
+  const [ok, label] = {
+    passed: [true, "PASSED"],
+    failed: [false, "FAILED"],
+    stale: [null, "OVERDUE"],
+    not_run: [null, "NOT RUN"],
+  }[data?.state] || [null, "UNAVAILABLE"];
+  const when = data?.last_run ? " · " + date(data.last_run) + " UTC" : "";
+  const step = data?.state === "failed" ? " · " + data.detail : "";
+  n.append(
+    dot(ok),
+    node("span", "", "PIPELINE TEST"),
+    node("small", "", label + when + step),
+  );
+  if (ok === false) n.className = "test-failed";
+  n.title =
+    "Daily end-to-end test: a made-up alert through collector, queue, AI and policy" +
+    (data?.detail ? " · " + data.detail : "");
+  return n;
+}
+
 async function loadSummary() {
   if (summaryBusy) return;
   summaryBusy = true;
@@ -254,6 +276,9 @@ async function loadSummary() {
         .join(" · ");
       return n;
     }),
+    pipelineTest(
+      results[1].status === "fulfilled" ? results[1].value.pipeline_test : null,
+    ),
   );
   agentStatus = results[2].status === "fulfilled" ? results[2].value : {};
   $("responseMode").textContent =

@@ -40,6 +40,8 @@ ssh ai-edge-server python3 aiedge-security/scanners/pipeline_test.py
 
 คำสั่งนี้ส่ง finding จำลองผ่านเส้นทางเดียวกับสแกนเนอร์จริง คือ โฟลเดอร์ sensor → ฐานข้อมูล → คิว → AI → ตรวจการอ้างหลักฐาน → policy แล้วบอก PASS/FAIL ทีละขั้น ข้อมูลจำลองไม่มี IP จึงไม่มีการบล็อก และถูกลบเมื่อจบ ไม่ครอบคลุมตัว Suricata, Wazuh, WAF และการบล็อกจริง
 
+บน server รันเองทุกวัน 07:00 น. (cron ที่ลงท้าย `# edgeguard-selftest`) ผลเต็มอยู่ใน `~/aiedge-security/logs/pipeline-test.log` และผลล่าสุดแสดงที่ Dashboard ช่อง PIPELINE TEST: `PASSED`, `FAILED` พร้อมชื่อขั้นที่ติด หรือ `OVERDUE` ถ้าไม่มีผลใหม่เกิน 26 ชั่วโมง
+
 ติดตั้งหรืออัปเดตบน server: คัดลอก `edge-guard/scanners/` ไปที่ `~/aiedge-security/scanners/` แล้วรัน `install.sh` (ไม่ใช้ sudo)
 
 ถอนออก: `docker rm -f aiedge-falco aiedge-yara` แล้วลบบรรทัดที่ลงท้าย `# edgeguard-scanners` ใน `crontab -e`
