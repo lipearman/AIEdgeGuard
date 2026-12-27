@@ -68,3 +68,23 @@ class SensorTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await telemetry.ingest_once(redis)
             redis.set.assert_not_awaited()
+
+    async def test_lines_written_after_a_file_was_emptied_are_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "suricata-alerts.jsonl"
+            line = json.dumps({"event_type": "alert", "src_ip": "8.8.8.8", "alert": {"signature": "a", "severity": 1}}) + "\n"
+            store = {}
+            redis = AsyncMock()
+            redis.get.side_effect = store.get
+            redis.set.side_effect = store.__setitem__
+            with (
+                patch.object(telemetry.settings, "sensor_directory", directory),
+                patch.object(telemetry.settings, "wazuh_alerts_path", directory + "/absent"),
+                patch.object(telemetry.db, "insert_incident", AsyncMock(return_value=1)),
+            ):
+                path.write_text(line)
+                self.assertEqual(await telemetry.ingest_once(redis), 1)
+                path.open("r+").truncate(0)
+                self.assertEqual(await telemetry.ingest_once(redis), 0)
+                path.open("a").write(line)  # same length: ends exactly at the old position
+                self.assertEqual(await telemetry.ingest_once(redis), 1)

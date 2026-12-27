@@ -39,14 +39,12 @@ class ScriptTests(unittest.TestCase):
         self.path = Path(folder.name) / "semgrep.jsonl"
         self.path.write_text("real\n")
 
-    def run_it(self, row, health=HEALTH, during=None, removal=0):
+    def run_it(self, row, health=HEALTH, removal=0):
         state = {"removed": False, "calls": []}
 
         def get(path):
             if path == "/health":
                 return health
-            if during:
-                during()
             return None if state["removed"] or row is None else row
 
         def docker(command, **_):
@@ -65,10 +63,11 @@ class ScriptTests(unittest.TestCase):
             code = pipeline_test.main()
         return code, out.getvalue(), state["calls"]
 
-    def test_healthy_pipeline_passes_and_restores_the_file(self):
+    def test_healthy_pipeline_passes_and_only_appends(self):
         code, out, calls = self.run_it(GOOD)
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.path.read_text(), "real\n")
+        self.assertTrue(self.path.read_text().startswith("real\n"))
+        self.assertEqual(len(self.path.read_text().splitlines()), 2)
         self.assertEqual(calls[0][-2], "remove")
 
     def test_each_broken_stage_fails_at_that_stage_and_still_cleans_up(self):
@@ -87,29 +86,19 @@ class ScriptTests(unittest.TestCase):
             self.assertIn(f"[FAIL] {stage}", out)
             self.assertEqual(out.count("[FAIL]"), 1, out)
             self.assertEqual(len(calls), 1)
-            self.assertEqual(self.path.read_text(), "real\n")
 
     def test_unhealthy_service_sends_nothing(self):
         code, out, calls = self.run_it(GOOD, health={**HEALTH, "redis": "error"})
         self.assertEqual((code, calls, self.path.read_text()), (1, [], "real\n"))
         self.assertIn("redis: error", out)
 
-    def test_a_real_finding_written_meanwhile_is_kept(self):
-        def append():
-            if "later" not in self.path.read_text():
-                with self.path.open("a") as handle:
-                    handle.write("later\n")
-
-        self.run_it(GOOD, during=append)
-        self.assertTrue(self.path.read_text().endswith("later\n"))
-
     def test_failed_removal_is_a_failure(self):
         self.assertEqual(self.run_it(GOOD, removal=1)[0], 1)
 
     def test_the_collector_accepts_it_under_the_expected_id(self):
         with patch.object(common, "SPOOL", self.path.parent):
-            alert_id, before, _ = pipeline_test.send(self.path)
-        incident = tool_findings.normalize_finding(json.loads(self.path.read_bytes()[before:]))
+            alert_id = pipeline_test.send()
+        incident = tool_findings.normalize_finding(json.loads(self.path.read_text().splitlines()[-1]))
         self.assertEqual((incident["alert_id"], incident["source_ip"]), (alert_id, ""))
         self.assertEqual(incident["event"]["asset"], selftest_cli.ASSET)
         self.assertEqual(incident["event"]["title"], selftest_cli.TITLE)

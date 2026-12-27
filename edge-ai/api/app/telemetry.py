@@ -104,10 +104,14 @@ async def ingest_once(redis) -> int:
         state = json.loads(checkpoint) if checkpoint else {}
         offset = int(state.get("offset", 0)) if state.get("inode") == stat.st_ino else 0
         try:
-            rows, _ = await asyncio.to_thread(read_batch, path, offset)
+            rows, start = await asyncio.to_thread(read_batch, path, offset)
         except OSError as exc:  # one unreadable file must not stop the other sensors
             log.error("Cannot read %s alerts: %s", source, type(exc).__name__)
             continue
+        if start != offset:
+            # The file was cut short. Forget the old position now, or lines written
+            # up to it later would be skipped without a trace.
+            await redis.set(key, json.dumps({"offset": start, "inode": stat.st_ino}))
         for end, line in rows:
             try:
                 raw = json.loads(line)
