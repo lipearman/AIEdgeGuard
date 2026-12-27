@@ -3,8 +3,10 @@
     docker exec <api> python -m app.selftest_cli remove <alert id>
 
 Deletes one incident and its decisions, and only if the alert carries the
-self-test's own name, belongs to no campaign and had nothing executed for it.
-Any other id is refused, so this cannot remove real evidence.
+self-test's own name and had nothing executed for it. Any other id is refused,
+so this cannot remove real evidence. The Detection Agent puts every analyzed
+alert in a campaign: the alert is taken out of it, and the campaign itself goes
+only if nothing else was in it.
 """
 
 import asyncio
@@ -21,18 +23,32 @@ async def remove(alert_id: str) -> bool:
         cur = await conn.execute(
             """
             DELETE FROM incidents i
-             WHERE alert_id = %s AND source = 'semgrep' AND source_ip = '' AND campaign_id IS NULL
+             WHERE alert_id = %s AND source = 'semgrep' AND source_ip = ''
                AND event->'event'->>'asset' = %s AND event->'event'->>'title' = %s
                AND NOT EXISTS (SELECT 1 FROM decisions d
                                 WHERE d.incident_alert_id = i.alert_id
                                   AND (d.executed_at IS NOT NULL
                                        OR d.status NOT IN ('rejected', 'pending_approval')))
+            RETURNING campaign_id
             """,
             (alert_id, ASSET, TITLE),
         )
-        if cur.rowcount != 1:
+        row = await cur.fetchone()
+        if row is None:
             await conn.rollback()
             return False
+        await conn.execute(
+            "DELETE FROM campaigns WHERE id = %s AND incident_ids = jsonb_build_array(%s::text)",
+            (row[0], alert_id),
+        )
+        await conn.execute(
+            """
+            UPDATE campaigns SET incident_ids = incident_ids - %s::text,
+                                 incident_count = greatest(incident_count - 1, 0)
+             WHERE id = %s AND incident_ids ? %s::text
+            """,
+            (alert_id, row[0], alert_id),
+        )
         await conn.execute("DELETE FROM decisions WHERE incident_alert_id = %s", (alert_id,))
         await conn.commit()
         return True

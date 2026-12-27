@@ -124,8 +124,9 @@ class RemovalTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(db.settings, "database_url", dsn):
             await db.init_schema()
             async with await db._connect() as conn:
-                await conn.execute("TRUNCATE incidents, decisions")
+                await conn.execute("TRUNCATE incidents, decisions, campaigns")
                 for name, asset, status in (("t", selftest_cli.ASSET, "rejected"), ("real", "app", "rejected"),
+                                            ("t2", selftest_cli.ASSET, "rejected"),
                                             ("ran", selftest_cli.ASSET, "executed")):
                     event = json.dumps({"event": {"asset": asset, "title": selftest_cli.TITLE}})
                     await conn.execute(
@@ -134,11 +135,18 @@ class RemovalTests(unittest.IsolatedAsyncioTestCase):
                         "INSERT INTO decisions(incident_alert_id,action,policy_verdict,status) VALUES (%s,'none','deny',%s)",
                         (name, status))
                 await conn.commit()
+            # The Detection Agent clusters every analyzed alert: "t" alone, "t2" with a real one.
+            alone = await db.create_campaign("", "x", "low", ["t"])
+            shared = await db.create_campaign("", "y", "low", ["real", "t2"])
+            self.assertTrue(await selftest_cli.remove("t2"))
             self.assertEqual([await selftest_cli.remove(n) for n in ("t", "real", "ran", "t", "nope")],
                              [True, False, False, False, False])
             async with await db._connect() as conn:
+                left = await (await conn.execute("SELECT id, incident_count, incident_ids FROM campaigns")).fetchall()
                 rows = await (await conn.execute("SELECT incident_alert_id FROM decisions ORDER BY 1")).fetchall()
             self.assertEqual(rows, [("ran",), ("real",)])
+            self.assertEqual(left, [(shared, 1, ["real"])])
+            self.assertNotEqual(alone, shared)
 
 
 if __name__ == "__main__":
