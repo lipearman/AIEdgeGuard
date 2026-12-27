@@ -150,6 +150,19 @@ async def incident_from(raw, source: str) -> dict | None:
     return await prioritize(incident) if incident else None
 
 
+def pipeline_test(now) -> dict:
+    """Latest result of the daily whole-pipeline test (scanners/pipeline_test.py)."""
+    path = Path(settings.sensor_directory) / "findings" / "pipeline.status.json"
+    try:
+        data = json.loads(path.read_text())
+        age = (now - datetime.fromisoformat(data["timestamp"])).total_seconds()
+        # A failure stays a failure however old; an old pass proves nothing about today.
+        state = "failed" if data.get("ok") is not True else "passed" if -30 <= age < 93600 else "stale"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        data, state = {}, "not_run"
+    return {"state": state, "detail": _text(data.get("detail"), 200), "last_run": data.get("timestamp")}
+
+
 def status(now) -> dict:
     """Last successful run per tool, as each script reports it."""
     limits = {"falco": 300, "yara": 300, "trivy": 93600, "nuclei": 691200, "semgrep": None}

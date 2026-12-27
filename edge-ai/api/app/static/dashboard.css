@@ -76,6 +76,10 @@
   color: var(--muted);
   font-size: 10px;
 }
+.layer-tags .test-failed small {
+  color: #ff8a9c;
+  font-size: 12px;
+}
 .intro-bottom {
   display: flex;
   gap: 20px;

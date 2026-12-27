@@ -6,6 +6,8 @@
 It takes the same path as a real scanner finding: sensor folder, collector,
 database, queue, AI, evidence check, policy. It names no IP address, so no block
 or rate limit can come of it, and it is removed again afterwards. Costs one AI call.
+The result is saved for the Dashboard, where anyone can read it: a failure there
+names only the step; the reason is in this script's own output.
 
 Not covered: the network, host and WAF sensors themselves, and an actual block.
 Standard library only. Exit code 0 = every step passed.
@@ -120,15 +122,18 @@ def check_decision(row):
 
 
 def main(keep=False):
-    started, failed, sent = time.monotonic(), None, None
+    started, failed, sent, steps = time.monotonic(), None, None, []
 
     def step(name, action):
+        nonlocal failed
         begin = time.monotonic()
         try:
             detail = action()
-        except Failed as exc:
-            print(f"[FAIL] {name}: {exc}", flush=True)
+        except Exception as exc:  # an unexpected answer is a failed step too
+            failed = failed or name
+            print(f"[FAIL] {name}: {exc if isinstance(exc, Failed) else repr(exc)}", flush=True)
             raise
+        steps.append(name)
         text = detail if isinstance(detail, str) else ""
         print(f"[PASS] {name}" + (f": {text}" if text else "") + f" ({time.monotonic() - begin:.0f}s)", flush=True)
         return detail
@@ -147,18 +152,19 @@ def main(keep=False):
         row = step("6a policy decided", lambda: wait(
             "decided", name, lambda r: r["decisions"], "Check the decision loop. (decider.py)"))
         step("6b nothing blocked", lambda: check_decision(row))
-    except Failed as exc:
-        failed = exc
+    except Exception as exc:
+        failed = failed or repr(exc)
     finally:
         if sent and keep:
             print(f"[KEPT] {sent}")
         elif sent:
             try:
                 step("7 cleaned up", lambda: clean(sent))
-            except (Failed, OSError, subprocess.SubprocessError) as exc:
-                failed = failed or exc
+            except Exception as exc:
                 print(f"Remove {sent} by hand: {exc}")
-    print(f"{'FAIL' if failed else 'PASS'}: pipeline test, {time.monotonic() - started:.0f}s")
+    took = f"{time.monotonic() - started:.0f}s"
+    print(f"{'FAIL' if failed else 'PASS'}: pipeline test, {took}")
+    common.status("pipeline", not failed, f"Failed at step {failed}" if failed else f"{len(steps)} checks passed in {took}")
     return 1 if failed else 0
 
 

@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -69,6 +70,29 @@ class ScriptTests(unittest.TestCase):
         self.assertTrue(self.path.read_text().startswith("real\n"))
         self.assertEqual(len(self.path.read_text().splitlines()), 2)
         self.assertEqual(calls[0][-2], "remove")
+        self.assertEqual(self.shown(), ("passed", "9 checks passed in 0s"))
+
+    def shown(self, later=0):
+        """What the Dashboard gets from the file the script just wrote."""
+        with tempfile.TemporaryDirectory() as root, patch.object(tool_findings.settings, "sensor_directory", root):
+            (Path(root) / "findings").mkdir()
+            saved = self.path.parent / "pipeline.status.json"
+            if saved.exists():
+                (Path(root) / "findings/pipeline.status.json").write_text(saved.read_text())
+            result = tool_findings.pipeline_test(datetime.now(UTC) + timedelta(hours=later))
+        return result["state"], result["detail"]
+
+    def test_dashboard_state_when_missing_old_or_failed(self):
+        self.assertEqual(self.shown()[0], "not_run")
+        self.run_it(GOOD)
+        self.assertEqual((self.shown(25)[0], self.shown(27)[0]), ("passed", "stale"))
+        self.run_it(GOOD, removal=1)
+        self.assertEqual(self.shown(27), ("failed", "Failed at step 7 cleaned up"))
+
+    def test_an_unexpected_answer_is_reported_as_a_failure(self):
+        code, out, calls = self.run_it({**GOOD, "decisions": [{"action": "none"}]})
+        self.assertEqual((code, len(calls)), (1, 1), out)
+        self.assertEqual(self.shown(), ("failed", "Failed at step 6b nothing blocked"))
 
     def test_each_broken_stage_fails_at_that_stage_and_still_cleans_up(self):
         analysis = GOOD["analysis"]
@@ -86,6 +110,9 @@ class ScriptTests(unittest.TestCase):
             self.assertIn(f"[FAIL] {stage}", out)
             self.assertEqual(out.count("[FAIL]"), 1, out)
             self.assertEqual(len(calls), 1)
+            state, detail = self.shown()
+            self.assertEqual(state, "failed")
+            self.assertTrue(detail.startswith(f"Failed at step {stage.strip()}"), detail)
 
     def test_unhealthy_service_sends_nothing(self):
         code, out, calls = self.run_it(GOOD, health={**HEALTH, "redis": "error"})
