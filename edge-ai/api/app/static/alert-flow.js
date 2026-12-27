@@ -883,6 +883,14 @@ function countryName(code) {
 // missing parts are written once when it is opened (a logged-in person only,
 // since it spends an LLM call) and kept for everyone after.
 const LANGS = { th: "ไทย", en: "English" };
+// Whether the identifiers the AI cites were in the evidence (app/grounding.py).
+function groundingText(g) {
+  if (!g || !g.status) return "";
+  if (g.status === "nothing_to_check") return "ไม่ได้อ้าง IP, CVE, path หรือเลขกฎ";
+  if (g.status === "supported") return `พบในหลักฐานครบ ${fmt(g.checked)} รายการ`;
+  return `ไม่พบในหลักฐาน ${fmt(g.unsupported_count)} จาก ${fmt(g.checked)}: ${g.unsupported.map((c) => c.value).join(", ")}`;
+}
+
 function aiText(alertId, analysis) {
   const box = el("div", "af-ai-text");
   const tabs = el("div", "af-lang-tabs");
@@ -1200,6 +1208,7 @@ function renderDetail(data) {
       ["ความมั่นใจ", typeof analysis.confidence === "number" ? `${Math.round(analysis.confidence * 100)}%` : ""],
       ["ข้อเสนอ", actionText],
       ["ให้คนตรวจ", analysis.needs_human_review ? "ใช่" : ""],
+      ["ตรวจการอ้างหลักฐาน", groundingText(analysis.grounding)],
       ["ที่มาของผล", how + copied],
     ])];
     if (analysis.reasoning) children.push(aiText(data.alert_id, analysis));
