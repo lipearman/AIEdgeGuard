@@ -32,6 +32,14 @@ bash edge-guard/scanners/predeploy.sh            # ตรวจและ build �
 bash edge-guard/scanners/predeploy.sh --deploy   # ตรวจผ่านแล้ว deploy
 ```
 
+ทดสอบว่าระบบทำงานครบทุกขั้นด้วยคำสั่งเดียว (ราว 1–2 นาที ใช้ AI 1 ครั้ง):
+
+```powershell
+ssh ai-edge-server python3 aiedge-security/scanners/pipeline_test.py
+```
+
+คำสั่งนี้ส่ง finding จำลองผ่านเส้นทางเดียวกับสแกนเนอร์จริง คือ โฟลเดอร์ sensor → ฐานข้อมูล → คิว → AI → ตรวจการอ้างหลักฐาน → policy แล้วบอก PASS/FAIL ทีละขั้น ข้อมูลจำลองไม่มี IP จึงไม่มีการบล็อก และถูกลบเมื่อจบ ไม่ครอบคลุมตัว Suricata, Wazuh, WAF และการบล็อกจริง
+
 ติดตั้งหรืออัปเดตบน server: คัดลอก `edge-guard/scanners/` ไปที่ `~/aiedge-security/scanners/` แล้วรัน `install.sh` (ไม่ใช้ sudo)
 
 ถอนออก: `docker rm -f aiedge-falco aiedge-yara` แล้วลบบรรทัดที่ลงท้าย `# edgeguard-scanners` ใน `crontab -e`
