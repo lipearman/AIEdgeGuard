@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import applicability, assets, case_checks, cases, epss, evaluation, gateway_flow, intelligence, investigation, knowledge, reviews, telemetry, traffic, triage, watcher, worker
+from app import applicability, assets, case_checks, cases, epss, evaluation, gateway_flow, intelligence, investigation, knowledge, retro_hunt, reviews, telemetry, traffic, triage, watcher, worker
 from app.agents import attack, decider, decision, defense, detection, learning
 from app import alert_flow, arena, comparison, live_feed
 from app import containment, identity, signoffs
@@ -50,6 +50,7 @@ async def lifespan(app: FastAPI):
     await live_feed.init_schema()
     await evaluation.init_schema()
     await intelligence.init_schema()
+    await retro_hunt.init_schema()
     await reviews.init_schema()
     await assets.init_schema()
     await epss.init_schema()
@@ -63,6 +64,7 @@ async def lifespan(app: FastAPI):
     _background.append(asyncio.create_task(live_feed.feed.run()))
     if settings.intelligence_enabled:
         _background.append(asyncio.create_task(intelligence.run()))
+        _background.append(asyncio.create_task(retro_hunt.run()))
         _background.append(asyncio.create_task(knowledge.run()))
     if settings.request_history_enabled:
         _background.append(asyncio.create_task(traffic.run()))
@@ -90,6 +92,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="EdgeGuard Orchestrator", version="0.3.0", lifespan=lifespan)
 app.include_router(triage.router)
 app.include_router(intelligence.router)
+app.include_router(retro_hunt.router)
 app.include_router(investigation.router)
 app.include_router(reviews.router)
 app.include_router(assets.router)

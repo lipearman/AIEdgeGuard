@@ -33,6 +33,7 @@ const layers = {
   trivy: "TRIVY",
   nuclei: "NUCLEI",
   semgrep: "SEMGREP",
+  kev: "RETRO-HUNT",
   manual: "MANUAL",
 };
 const tabs = {
