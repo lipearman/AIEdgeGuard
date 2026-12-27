@@ -70,10 +70,10 @@ def health():
     return ", ".join(k for k in state if k != "llm_provider") + " all ok"
 
 
-def send(path):
-    """Write the finding; returns (alert id, file size before, line length)."""
+def send():
+    """Write the finding; returns its alert id. Its line stays in the file: the
+    collector remembers how far it has read, so the file must only grow."""
     fingerprint = f"{ASSET}|{uuid.uuid4().hex}"
-    before = path.stat().st_size if path.exists() else 0
     common.emit(TOOL, "low", "Pipeline self-test (synthetic, not a real finding)", ASSET, fingerprint, {
         "tool": "EdgeGuard pipeline self-test",
         "rule": "selftest.synthetic",
@@ -81,13 +81,10 @@ def send(path):
         "note": "Made-up finding that checks the pipeline. There is nothing to fix.",
     })  # fmt: skip
     digest = hashlib.sha256(f"{TOOL}\x1f{fingerprint}".encode()).hexdigest()[:24]
-    return f"{TOOL}-{digest}", before, path.stat().st_size - before
+    return f"{TOOL}-{digest}"
 
 
-def clean(alert_id, path, before, length):
-    # Take our line out again, unless a real scan has written after it.
-    if path.stat().st_size == before + length:
-        os.truncate(path, before)
+def clean(alert_id):
     done = subprocess.run(
         ["docker", "exec", CONTAINER, "python", "-m", "app.selftest_cli", "remove", alert_id],
         capture_output=True, text=True, timeout=60,
@@ -123,7 +120,6 @@ def check_decision(row):
 
 
 def main(keep=False):
-    path = common.SPOOL / f"{TOOL}.jsonl"
     started, failed, sent = time.monotonic(), None, None
 
     def step(name, action):
@@ -139,8 +135,7 @@ def main(keep=False):
 
     try:
         step("1 services healthy", health)
-        sent = send(path)
-        name = sent[0]
+        name = sent = send()
         step("2 finding collected into the database", lambda: wait(
             "collected", name, lambda r: True, "Is the sensor collector running? (telemetry.py)"))
         step("3 queued for analysis", lambda: wait(
@@ -156,13 +151,13 @@ def main(keep=False):
         failed = exc
     finally:
         if sent and keep:
-            print(f"[KEPT] {sent[0]}")
+            print(f"[KEPT] {sent}")
         elif sent:
             try:
-                step("7 cleaned up", lambda: clean(sent[0], path, sent[1], sent[2]))
+                step("7 cleaned up", lambda: clean(sent))
             except (Failed, OSError, subprocess.SubprocessError) as exc:
                 failed = failed or exc
-                print(f"Remove {sent[0]} by hand: {exc}")
+                print(f"Remove {sent} by hand: {exc}")
     print(f"{'FAIL' if failed else 'PASS'}: pipeline test, {time.monotonic() - started:.0f}s")
     return 1 if failed else 0
 
