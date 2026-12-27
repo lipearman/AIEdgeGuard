@@ -59,6 +59,10 @@ async def decide_pending_once() -> int:
             ),
             known_user_hits=known,
             country=inc.get("country") or "",
+            unsupported_claims=[
+                str(c.get("value"))
+                for c in (analysis.get("grounding") or {}).get("unsupported") or []
+            ],
         )
         if d.verdict == "approve" and settings.defense_auto_execute:
             status = "auto_execute"

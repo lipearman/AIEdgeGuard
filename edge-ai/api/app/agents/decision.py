@@ -94,6 +94,7 @@ def evaluate(
     prompt_injection_suspected: bool = False,
     known_user_hits: int | None = 0,
     country: str = "",
+    unsupported_claims: list[str] | None = None,
 ) -> Decision:
     """Evaluate one AI proposal against the policy. Pure and deterministic."""
     policy = load_policy()
@@ -194,6 +195,19 @@ def evaluate(
             checks=checks,
         )
     checks.append(f"known user: {known_user_hits} < {min_hits} successful requests")
+
+    # 3c. the AI's explanation names something the evidence never contained
+    if unsupported_claims:
+        checks.append(f"grounding: {len(unsupported_claims)} unsupported claim(s)")
+        return Decision(
+            "pending_approval",
+            f"the AI cited {', '.join(unsupported_claims[:3])}, not found in the "
+            "evidence — human review",
+            action=action,
+            target=target,
+            duration_seconds=duration,
+            checks=checks,
+        )
 
     if needs_human_review or prompt_injection_suspected:
         return Decision(

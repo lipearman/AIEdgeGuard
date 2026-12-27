@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field, field_validator
 
+from app import grounding
 from app.config import settings
 from app.integrations import ollama_client
 from app.redaction import redact, redact_text
@@ -139,6 +140,7 @@ class AnalysisResult(BaseModel):
     recommended_action: RecommendedAction
     execution_provenance: dict = Field(default_factory=dict)
     source_citations: list[dict] = Field(default_factory=list)
+    grounding: dict = Field(default_factory=dict)
 
 
 def prompt_parts(event):
@@ -208,13 +210,17 @@ def provenance(event, execution="model", runtime=None):
 async def analyze_event(
     event: dict, operator: bool = True, tool_finding: bool = False
 ) -> AnalysisResult:
-    raw = await ollama_client.chat_json(
-        SYSTEM_PROMPT, build_prompt(event), operator, tool_finding
-    )
+    prompt = build_prompt(event)
+    raw = await ollama_client.chat_json(SYSTEM_PROMPT, prompt, operator, tool_finding)
     runtime = raw.pop("_edgeguard_runtime", {})
     result = AnalysisResult.model_validate(raw)
     result.execution_provenance = provenance(event, runtime=runtime)
     result.source_citations = provided_citations(event)
-    if result.execution_provenance["primary_evidence_truncated"]:
+    # Overwrites anything the model may have put under this name itself.
+    result.grounding = grounding.check(result.model_dump(), prompt)
+    if (
+        result.execution_provenance["primary_evidence_truncated"]
+        or result.grounding["unsupported"]
+    ):
         result.needs_human_review = True
     return result
