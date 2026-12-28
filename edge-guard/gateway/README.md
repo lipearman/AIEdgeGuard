@@ -77,6 +77,30 @@ n8n (Coolify app `n8n`) is reached on port 5678 from the LAN and the tailnet. It
 - **Another webhook sender** (not Telegram) gets 403 until its address range is in `TELEGRAM_HOOK_IPS` in `gw-gen.py`.
 - The editor and `/rest` are not routed publicly: `/n8n/` and `/n8n/rest/login` answer 404.
 
+## CrowdSec: how long an attacker is blocked
+
+[`../crowdsec/profiles.yaml`](../crowdsec/profiles.yaml) is a copy of the live file, which sits in the CrowdSec config volume. Changing it here changes nothing on the server until it is applied.
+
+| Case | Block |
+|---|---|
+| First attack, whatever number of rules it sets off | 30 minutes |
+| The address comes back after an earlier block has ended | 24 hours |
+
+- History goes back 7 days (`db_config.flush.max_age`).
+- A block lifted by hand counts as an ended one. For a false alarm, allowlist the address too, or its next alert blocks it for 24 hours.
+- Blocks approved in EdgeGuard keep the approved time.
+
+To apply a change, copy the file to the server and run this there. The reload makes the gateway answer 403 to everyone for about 6 seconds.
+
+```bash
+C=aiedge-gateway-crowdsec-1
+docker exec $C cat /etc/crowdsec/profiles.yaml > ~/aiedge-security/crowdsec-profiles.bak.yaml
+docker exec -i $C sh -c 'cat > /etc/crowdsec/profiles.yaml' < profiles.yaml
+docker exec $C crowdsec -t && docker kill -s HUP $C   # reload only if the check passes
+```
+
+If the check fails, write the backup back the same way.
+
 ## Not in this folder
 
 - **Secrets:** the basic-auth middlewares (`secrets/llm-auth-middlewares.json`), the CrowdSec bouncer key (inside the live `routes.yaml`) and the generated `*.new` / `*.orig-*` files stay on ai-edge-server. Never commit them.
