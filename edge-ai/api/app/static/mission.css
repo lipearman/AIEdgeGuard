@@ -1020,6 +1020,23 @@ dialog::backdrop {
     min-height: 185px;
   }
 }
+/* The page links no longer fit beside the brand and the login on one row. */
+@media (max-width: 1439px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .brand {
+    margin-right: auto;
+  }
+  .main-nav,
+  .dashboard-page .main-nav {
+    order: 3;
+    width: 100%;
+    margin: 0;
+    justify-content: space-evenly;
+  }
+}
 @media (max-width: 1199px) {
   .topbar {
     flex-wrap: wrap;
