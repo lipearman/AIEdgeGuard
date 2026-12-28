@@ -128,8 +128,9 @@ def nuclei_version():
 
 
 def office_ip():
-    """The office's public IP is in the policy's protected_ranges (no automatic
-    blocks). It is an ISP address: warn when it changes."""
+    """The office's public IP is in the policy's protected_ranges and in the
+    CrowdSec exemption (no automatic blocks). It is an ISP address: warn when it
+    changes."""
     name = "IP ออฟฟิศใน protected_ranges"
     try:
         request = urllib.request.Request("https://api.ipify.org", headers={"User-Agent": "edgeguard-update-check"})
@@ -142,10 +143,15 @@ def office_ip():
     if not policy:
         return {"name": name, "kind": "config", "state": "unknown", "current": ip, "latest": "",
                 "note": "อ่าน policy ไม่ได้"}
-    listed = f"- {ip}/32" in policy
+    exempt = run("docker", "exec", "aiedge-gateway-crowdsec-1", "cat",
+                 "/etc/crowdsec/parsers/s02-enrich/edgeguard-office.yaml", timeout=30)
+    missing = [where for where, found in (
+        ("protected_ranges ใน policy.yaml", f"- {ip}/32" in policy),
+        ("edgeguard-office.yaml ของ CrowdSec", f'- "{ip}"' in (exempt or "")),
+    ) if not found]
     return {"name": name, "kind": "config", "current": ip, "latest": "",
-            "state": "ok" if listed else "update",
-            "note": "" if listed else "IP สาธารณะเปลี่ยน: แก้ protected_ranges ใน policy.yaml"}
+            "state": "update" if missing else "ok",
+            "note": "IP สาธารณะเปลี่ยน: แก้ " + " และ ".join(missing) if missing else ""}
 
 
 def main():
