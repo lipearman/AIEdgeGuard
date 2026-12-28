@@ -132,7 +132,9 @@ async def add_decision(ip: str, duration_seconds: int, reason: str) -> dict:
         "simulated": False,
         "source": {"ip": ip, "value": ip, "scope": "ip", "as_name": ""},
         "start_at": (now - timedelta(seconds=1)).isoformat(),
-        "stop_at": (now + timedelta(seconds=int(duration_seconds))).isoformat(),
+        # The LAPI ends a decision at stop_at + duration, so stop_at must be now:
+        # a stop_at in the future made every block last twice as long as approved.
+        "stop_at": now.isoformat(),
     }]
     async with await _authed_client() as client:
         resp = await client.post("/v1/alerts", json=body)

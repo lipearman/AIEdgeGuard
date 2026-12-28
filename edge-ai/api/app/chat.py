@@ -14,6 +14,7 @@ import asyncio
 import ipaddress
 import json
 import re
+import sys
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
@@ -300,13 +301,22 @@ async def _count_question() -> None:
         raise HTTPException(status_code=429, detail="chat daily limit reached")
 
 
-async def _ask(system: str, content: str) -> dict:
-    try:
-        return await ollama_client.chat_json(system, content, operator=True)
-    except ValueError as exc:
-        if type(exc) is not ValueError:  # budget and config errors: no second try
-            raise
-        return await ollama_client.chat_json(system, content, operator=True)
+async def _ask(system: str, content: str, wanted: str = "") -> dict:
+    """One model call, repeated once if the reply is unusable: broken JSON, or
+    no text under `wanted`."""
+    for attempt in (1, 2):
+        try:
+            result = await ollama_client.chat_json(system, content, operator=True)
+            if wanted and not (isinstance(result.get(wanted), str) and result[wanted].strip()):
+                raise ValueError(f"no text in '{wanted}'")
+            return result
+        except (ValueError, TypeError) as exc:
+            if type(exc) not in (ValueError, TypeError):  # budget and config errors
+                raise
+            # The reason only: never the question or the reply.
+            sys.stderr.write(f"[chat] unusable model reply, attempt {attempt}: {exc}\n")
+            if attempt == 2:
+                raise
 
 
 def _json(value) -> str:
@@ -320,11 +330,7 @@ async def answer(body: Question, now: datetime) -> dict:
     search = build_search(plan, body, now)
     data, alerts = await look_up(search)
     prompt = _json({"earlier": earlier, "data": data, "question": body.question})
-    result = await _ask(ANSWER_SYSTEM, prompt)
-    text = result.get("answer")
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("no answer")
-    text = text.strip()[:4000]
+    text = (await _ask(ANSWER_SYSTEM, prompt, "answer"))["answer"].strip()[:4000]
     refs = {a["ref"] for a in alerts}
     checked = grounding.check({"reasoning_th": text}, prompt)
     unknown = sorted({f"[{r}]" for group in re.findall(r"\[A\d[^\]]*\]", text) for r in re.findall(r"A\d+", group)} - {f"[{r}]" for r in refs})
