@@ -90,7 +90,9 @@ n8n (Coolify app `n8n`) is reached on port 5678 from the LAN and the tailnet. It
 - A block lifted by hand counts as an ended one. For a false alarm, allowlist the address too, or its next alert blocks it for 24 hours.
 - Blocks approved in EdgeGuard keep the approved time.
 
-To apply a change, copy the file to the server and run this there. The reload makes the gateway answer 403 to everyone for about 6 seconds.
+The office's public IP is exempt from automatic blocks: [`../crowdsec/office-ip-whitelist.yaml`](../crowdsec/office-ip-whitelist.yaml), live as `/etc/crowdsec/parsers/s02-enrich/edgeguard-office.yaml`. The WAF still refuses its malicious requests. When the ISP changes the address, `update_check.py` names what to edit: this file, `protected_ranges` in `policy.yaml`, or both.
+
+To apply a change (shown for `profiles.yaml`), copy the file to the server and run this there. The reload makes the gateway answer 403 to everyone for about 6 seconds.
 
 ```bash
 C=aiedge-gateway-crowdsec-1

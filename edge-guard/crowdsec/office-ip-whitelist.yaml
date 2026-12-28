@@ -1,0 +1,10 @@
+# The office's public IP is never blocked automatically: everyone there shares it,
+# so one false alarm would lock out the whole office. Only alerts and blocks are
+# skipped. The WAF still refuses a malicious request from this address.
+# The ISP changes it: keep it equal to protected_ranges in edge-ai/api/app/policy.yaml.
+name: edgeguard/office-ip-whitelist
+description: "Do not block the office's shared public IP"
+whitelist:
+  reason: "office public IP"
+  ip:
+    - "183.89.75.79"
