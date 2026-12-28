@@ -107,6 +107,25 @@ async def embed_many(texts: list[str]) -> list[list[float]]:
     return out
 
 
+async def chat_text(system_prompt: str, user_content: str) -> str:
+    """Single-turn chat for a person, answered in prose."""
+    if settings.external_llm:
+        return await openai_client.chat_text(system_prompt, user_content, ANALYSIS_TIMEOUT, True)
+    payload = {
+        "model": settings.ollama_model,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "options": {"temperature": 0.1},
+    }
+    async with httpx.AsyncClient(timeout=ANALYSIS_TIMEOUT) as client:
+        resp = await client.post(f"{settings.ollama_url}/api/chat", json=payload)
+        resp.raise_for_status()
+        return resp.json().get("message", {}).get("content") or ""
+
+
 async def chat_json(
     system_prompt: str,
     user_content: str,

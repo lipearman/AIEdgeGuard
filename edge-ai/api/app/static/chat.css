@@ -16,6 +16,7 @@
 .turn-answer .waiting { color: var(--muted); }
 .turn-answer.failed { border-color: #6b2b3b; color: #ffb3c0; }
 .turn-warning { margin-top: 12px; padding: 9px 12px; border-radius: 6px; background: #2b2210; color: #ffd68a; font-size: 14px; }
+.turn-answer .turn-current { margin-top: 12px; padding: 9px 12px; border-radius: 6px; background: #0b2a40; white-space: pre-line; }
 .ref { background: #0b2a40; border: 0; border-radius: 4px; padding: 0 6px; margin: 0 1px; color: var(--cyan-soft); font-size: 13px; line-height: 1.6; }
 .ref:hover { background: #15405f; }
 .evidence { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; }

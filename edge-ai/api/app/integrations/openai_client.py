@@ -176,15 +176,16 @@ async def list_models() -> list[str]:
     return [settings.llm_model] if settings.llm_model in _catalog[1] else []
 
 
-async def chat_json(
-    system: str, user: str, timeout: float, operator: bool, tool_finding: bool = False
-) -> dict:
+async def _complete(
+    system: str, user: str, timeout: float, operator: bool, tool_finding: bool, **extra
+) -> tuple[str, dict]:
+    """One counted, paced and redacted call: the reply's text and the response."""
     base = _base()
     _check_cooldown()
     await _pace()
     _check_cooldown()  # a failure while waiting for our slot pauses this call too
     await _spend(operator, tool_finding)
-    body = _body(system, user, response_format={"type": "json_object"})
+    body = _body(system, user, **extra)
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10)) as client:
             response = await client.post(
@@ -196,9 +197,23 @@ async def chat_json(
         raise
     data = response.json()
     try:
-        content = data["choices"][0]["message"]["content"]
+        return data["choices"][0]["message"]["content"], data
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError("External LLM returned no message") from exc
+
+
+async def chat_text(system: str, user: str, timeout: float, operator: bool) -> str:
+    """A reply in prose. Asked for JSON, the model at times writes good prose anyway."""
+    content, _ = await _complete(system, user, timeout, operator, False)
+    return content or ""
+
+
+async def chat_json(
+    system: str, user: str, timeout: float, operator: bool, tool_finding: bool = False
+) -> dict:
+    content, data = await _complete(
+        system, user, timeout, operator, tool_finding, response_format={"type": "json_object"}
+    )
     parsed = parse_object(content)
     parsed["_edgeguard_runtime"] = {"returned_model": data.get("model"), **metadata()}
     return parsed

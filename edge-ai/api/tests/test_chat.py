@@ -50,24 +50,51 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(chat._like("50%_a\\"), "%50\\%\\_a\\\\%")
 
 
-class RetryTests(unittest.IsolatedAsyncioTestCase):
-    async def ask(self, *replies):
+class InForceTests(unittest.IsolatedAsyncioTestCase):
+    BAN = {"type": "ban", "origin": "edgeguard-ai", "scenario": "s"}
+
+    def test_current_state_and_end_time(self):
+        found = chat.shape_in_force(
+            [{**self.BAN, "value": "8.8.8.8", "duration": "1h51m14.5s"},
+             {**self.BAN, "value": "7.7.7.7", "duration": "-5m"},
+             {**self.BAN, "value": "9.9.9.0/24", "duration": "4m", "origin": "CAPI"},
+             {**self.BAN, "value": "6.6.6.6", "duration": "100h", "origin": "CAPI"},
+             {**self.BAN, "value": "CN", "duration": "1h"}],
+            [{"ip": "5.5.5.5", "expires_in": 600}], ["8.8.8.8", "9.9.9.9", "7.7.7.7", "5.5.5.5"], NOW)
+        self.assertEqual([(a["ip"], a["state"], a["until"]) for a in found["asked_about"]], [
+            ("8.8.8.8", "blocked", "2026-12-28 16:51"), ("9.9.9.9", "blocked", "2026-12-28 15:04"),
+            ("7.7.7.7", "not blocked or limited", None), ("5.5.5.5", "rate limited", "2026-12-28 15:10")])
+        self.assertNotIn("6.6.6.6", json.dumps(found))
+        self.assertEqual((found["count"], found["addresses_on_shared_blocklists"]), (4, 2))
+        self.assertEqual(chat.shape_in_force(None, [], [], NOW)["count"], 0)  # the LAPI sends null for none
+
+    async def test_an_unreadable_state_is_not_reported_as_unblocked(self):
+        with (patch.object(chat.crowdsec_client, "list_decisions", AsyncMock(side_effect=httpx.ConnectError("x"))),
+              patch.object(chat.throttle_store, "list_throttles", AsyncMock(return_value=[])), patch.object(chat.sys, "stderr")):
+            found = await chat.in_force(["8.8.8.8"], NOW)
+        self.assertEqual(found, {"status": "unavailable", "asked_about": []})
+
+
+class ReplyTests(unittest.IsolatedAsyncioTestCase):
+    async def word(self, *replies):
         model = AsyncMock(side_effect=replies)
-        with patch.object(chat.ollama_client, "chat_json", model), patch.object(chat.sys, "stderr"):
+        with patch.object(chat.ollama_client, "chat_text", model), patch.object(chat.sys, "stderr"):
             try:
-                return await chat._ask("s", "c", "answer"), model.await_count
+                return await chat._twice(chat._word, "c"), model.await_count
             except Exception as exc:  # noqa: BLE001 - the type is what is tested
                 return type(exc), model.await_count
 
-    async def test_an_unusable_reply_is_asked_for_once_more(self):
-        good = {"answer": "ok"}
-        for bad in (ValueError("Model returned invalid JSON"), TypeError("non-object"), {}, {"answer": ["x"]}, {"answer": " "}):
-            self.assertEqual(await self.ask(bad, good), (good, 2))
-        self.assertEqual(await self.ask({}, {}), (ValueError, 2))
+    async def test_prose_and_json_replies_are_both_read(self):
+        for reply in ("ok", " ok\n", '{"answer": "ok"}', '```json\n{"answer": "ok"}\n```'):
+            self.assertEqual(await self.word(reply), ("ok", 1))
+
+    async def test_an_empty_reply_is_asked_for_once_more(self):
+        self.assertEqual(await self.word("", "ok"), ("ok", 2))
+        self.assertEqual(await self.word("{}", " "), (ValueError, 2))
 
     async def test_budget_and_network_errors_are_not_repeated(self):
         for error in (LLMBudgetExceeded("x"), httpx.ConnectError("x")):
-            self.assertEqual(await self.ask(error), (type(error), 1))
+            self.assertEqual(await self.word(error), (type(error), 1))
 
 
 class AccessTests(unittest.IsolatedAsyncioTestCase):
@@ -145,10 +172,13 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
             await conn.commit()
 
     async def ask(self, question, plan=None, reply="ok"):
-        model = AsyncMock(side_effect=[plan or {}, {"answer": reply}])
-        with patch.object(chat.ollama_client, "chat_json", model):
+        planner, writer = AsyncMock(return_value=plan or {}), AsyncMock(return_value=reply)
+        bans = AsyncMock(return_value=[{"type": "ban", "origin": "edgeguard-ai", "value": "8.8.8.8", "duration": "30m"}])
+        with (patch.object(chat.ollama_client, "chat_json", planner), patch.object(chat.ollama_client, "chat_text", writer),
+              patch.object(chat.crowdsec_client, "list_decisions", bans),
+              patch.object(chat.throttle_store, "list_throttles", AsyncMock(return_value=[]))):
             result = await chat.answer(chat.Question(question=question), NOW)
-        return result, "\n".join(call.args[1] for call in model.await_args_list)
+        return result, "\n".join(call.args[1] for call in planner.await_args_list + writer.await_args_list)
 
     async def test_numbers_come_from_the_database_and_names_stay_here(self):
         result, sent = await self.ask("วันนี้มีอะไรบ้าง", reply="8.8.8.8 [A1]")
@@ -163,6 +193,7 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
             {"ip": "8.8.8.8", "alerts": 1}, {"ip": "9.9.9.9", "alerts": 1}]})
         self.assertEqual(data["responses_in_this_period"]["counts"],
                          [{"action": "temporary_ip_block", "status": "executed", "count": 1}])
+        self.assertEqual((data["now"], data["in_force_now"]["list"][0]["until"]), ("2026-12-28 15:00", "2026-12-28 15:30"))
         self.assertEqual(data["alerts"][0]["time"], "2026-12-28 14:00")
         for hidden in ("secret-host-name", "secret-app-name", "192.168.1.9", "172.21.0.4", "c-900001"):
             self.assertNotIn(hidden, sent)
