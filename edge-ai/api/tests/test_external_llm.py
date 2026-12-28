@@ -169,6 +169,20 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["_edgeguard_runtime"]["input_redacted"])
         self.assertNotIn(KEY, json.dumps(result))
 
+    async def test_a_prose_reply_is_redacted_counted_and_not_forced_to_json(self):
+        transport, spend = Transport(reply("plain words")), AsyncMock()
+        with (
+            external(),
+            patch.object(openai_client.httpx, "AsyncClient", transport.client),
+            patch.object(openai_client, "_spend", spend),
+        ):
+            text = await ollama_client.chat_text("system", "password=hunter2 from 10.1.2.3")
+        sent = transport.requests[0].content
+        self.assertEqual((text, spend.await_count), ("plain words", 1))
+        self.assertNotIn(b"response_format", sent)
+        self.assertNotIn(b"hunter2", sent)
+        self.assertNotIn(b"10.1.2.3", sent)
+
     async def test_no_request_when_budget_is_spent(self):
         transport = Transport(reply("{}"))
         spend = AsyncMock(side_effect=openai_client.LLMBudgetExceeded("x"))

@@ -116,6 +116,18 @@
     return box;
   }
 
+  // Straight from CrowdSec, not from the AI: is the address blocked right now?
+  function current(box, result) {
+    if (!result.asked_ips.length) return;
+    const p = node("p", "turn-current");
+    const lines = result.in_force.status !== "ok"
+      ? ["สถานะบล็อกตอนนี้: อ่านจาก CrowdSec ไม่ได้"]
+      : result.in_force.asked_about.map((x) => `ตอนนี้ ${x.ip}: ` +
+          (x.until ? `${x.state === "blocked" ? "ถูกบล็อก" : "ถูกจำกัดความเร็ว"} ถึง ${x.until} น.` : "ไม่ได้ถูกบล็อก"));
+    p.textContent = lines.join("\n");
+    box.append(p);
+  }
+
   async function explain(response) {
     const text = await response.text().catch(() => "");
     const known = ERRORS.find(([pattern]) => pattern.test(text));
@@ -154,6 +166,7 @@
         if (result.unsupported.length)
           box.append(node("p", "turn-warning", "ตรวจสอบก่อนเชื่อ: AI อ้างถึง " + result.unsupported.join(", ") +
             " ซึ่งไม่มีในข้อมูลที่ค้นได้"));
+        current(box, result);
         box.append(evidence(result, turn));
         earlier.push({ question, answer: result.answer });
       }
