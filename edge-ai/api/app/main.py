@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 
 from app import applicability, assets, case_checks, cases, epss, evaluation, gateway_flow, intelligence, investigation, knowledge, retro_hunt, reviews, telemetry, traffic, triage, watcher, worker
 from app.agents import attack, decider, decision, defense, detection, learning
-from app import alert_flow, arena, comparison, live_feed
+from app import alert_flow, arena, chat, comparison, live_feed
 from app import containment, identity, signoffs
 from app.agents.analysis import AnalysisResult, analyze_event
 from app.config import settings
@@ -104,6 +104,7 @@ app.include_router(cases.router)
 app.include_router(case_checks.router)
 app.include_router(gateway_flow.router)
 app.include_router(alert_flow.router)
+app.include_router(chat.router)
 app.include_router(live_feed.router)
 app.include_router(arena.router)
 app.include_router(comparison.router)
@@ -234,6 +235,12 @@ async def gateway_flow_page():
 async def alert_flow_page():
     """Where each alert ended up: sources, AI, policy, people."""
     return FileResponse(_STATIC / "alert-flow.html")
+
+
+@app.get("/chat", include_in_schema=False)
+async def chat_page():
+    """Ask questions about stored alerts (login needed to send one)."""
+    return FileResponse(_STATIC / "chat.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/gateway-flow-classic", include_in_schema=False)
