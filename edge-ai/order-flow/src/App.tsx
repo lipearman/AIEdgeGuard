@@ -98,6 +98,7 @@ export function App() {
         <div className="actions">
           <Search assets={search} onPick={selectTrack} />
           <a className="btn" href={new URL('./dashboard', page).href}>Dashboard →</a>
+          <a className="btn" href={new URL('./chat', page).href}>ASK AI</a>
           <button className="btn icon" aria-label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '☾'}</button>
         </div>
       </header>
