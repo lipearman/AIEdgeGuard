@@ -50,6 +50,26 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(chat._like("50%_a\\"), "%50\\%\\_a\\\\%")
 
 
+class RetryTests(unittest.IsolatedAsyncioTestCase):
+    async def ask(self, *replies):
+        model = AsyncMock(side_effect=replies)
+        with patch.object(chat.ollama_client, "chat_json", model), patch.object(chat.sys, "stderr"):
+            try:
+                return await chat._ask("s", "c", "answer"), model.await_count
+            except Exception as exc:  # noqa: BLE001 - the type is what is tested
+                return type(exc), model.await_count
+
+    async def test_an_unusable_reply_is_asked_for_once_more(self):
+        good = {"answer": "ok"}
+        for bad in (ValueError("Model returned invalid JSON"), TypeError("non-object"), {}, {"answer": ["x"]}, {"answer": " "}):
+            self.assertEqual(await self.ask(bad, good), (good, 2))
+        self.assertEqual(await self.ask({}, {}), (ValueError, 2))
+
+    async def test_budget_and_network_errors_are_not_repeated(self):
+        for error in (LLMBudgetExceeded("x"), httpx.ConnectError("x")):
+            self.assertEqual(await self.ask(error), (type(error), 1))
+
+
 class AccessTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, body, key=True, **patches):
         headers = {"X-Operation-Key": "k"} if key else {}
