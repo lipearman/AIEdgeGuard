@@ -403,3 +403,8 @@ main { flex: 1; padding: 14px 24px 0; }
   .detail { padding: 18px 16px; }
   .detail header { flex-wrap: wrap; gap: 8px 14px; }
 }
+
+@media (max-width: 479px) {
+  .actions { flex-wrap: wrap; justify-content: flex-end; }
+  .search input, .search input:focus { width: 96px; }
+}
