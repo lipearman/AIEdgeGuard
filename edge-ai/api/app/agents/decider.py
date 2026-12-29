@@ -13,6 +13,7 @@ Flow per newly-analyzed incident:
 
 import asyncio
 import sys
+import time
 
 from app.agents import decision, defense
 from app.config import settings
@@ -22,8 +23,12 @@ ENFORCING_ACTIONS = ("temporary_ip_block", "rate_limit")
 AUTO_LABEL = "auto (policy L1)"
 
 
-async def decide_pending_once() -> int:
-    pending = await db.list_analyzed_without_decision()
+RECENT_HOURS = 24
+FULL_EVERY = 3600  # seconds; also the first tick, for anything left from a longer stop
+
+
+async def decide_pending_once(hours: int | None = None) -> int:
+    pending = await db.list_analyzed_without_decision(hours)
     decided = 0
     # cooldown window is policy-owned; read it once per tick
     policy = decision.load_policy()
@@ -104,9 +109,15 @@ async def decide_pending_once() -> int:
 async def run() -> None:
     interval = 30
     sys.stderr.write("[decider] started, evaluating every 30s\n")
+    last_full = None
     while True:
         try:
-            await decide_pending_once()
+            now = time.monotonic()
+            if last_full is None or now - last_full >= FULL_EVERY:
+                await decide_pending_once()
+                last_full = now
+            else:
+                await decide_pending_once(RECENT_HOURS)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

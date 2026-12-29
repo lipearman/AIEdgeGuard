@@ -203,8 +203,7 @@ async def detail(kind: str, item_id: int):
 async def summary():
     async with await db._connect() as conn, conn.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""SELECT
-          (SELECT count(*) FROM incidents) AS incidents,
-          (SELECT count(*) FROM incidents WHERE analysis IS NOT NULL) AS analyzed,
+          i.incidents, i.analyzed,
           (SELECT count(*) FROM campaigns) AS campaigns,
           (SELECT count(*) FROM decisions WHERE status IN ('pending_approval','awaiting_second_approval')) AS pending,
           (SELECT count(*) FROM decisions WHERE status='executed') AS executed,
@@ -212,5 +211,6 @@ async def summary():
           (SELECT count(*) FROM gateway_requests) AS requests,
           (SELECT count(*) FROM gateway_requests WHERE status=403) AS returned_403,
           (SELECT min(observed_at) FROM gateway_requests) AS requests_since,
-          (SELECT max(observed_at) FROM gateway_requests) AS requests_latest""")
+          (SELECT max(observed_at) FROM gateway_requests) AS requests_latest
+          FROM (SELECT count(*) AS incidents, count(analyzed_at) AS analyzed FROM incidents) i""")
         return await cursor.fetchone()
