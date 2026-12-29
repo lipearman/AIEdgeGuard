@@ -1,4 +1,4 @@
-"""The daily check's backup warning (edge-guard/scanners/update_check.py)."""
+"""The daily check's backup and log warnings (edge-guard/scanners/update_check.py)."""
 
 import sys
 import tempfile
@@ -58,6 +58,39 @@ class BackupWarning(unittest.TestCase):
         note = self.check()["note"]
         self.assertIn("ERPNext: ไม่พบชุดที่สำเร็จ", note)
         self.assertIn("Botpress: ไฟล์ของชุดล่าสุดไม่ครบ", note)
+
+
+class LogWarning(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.heads = Path(temporary.name) / "heads.txt"
+
+    def check(self, answer):
+        self.sent = None
+
+        def verify(known):
+            self.sent = known
+            return answer
+
+        return update_check.decision_log(self.heads, verify)
+
+    def test_notes_the_newest_hash_and_sends_it_next_time(self):
+        good = {"ok": True, "entries": 7, "head": "a" * 64, "count": 0, "problems": []}
+        self.assertEqual(self.check(good)["state"], "ok")
+        self.assertEqual(self.sent, "")
+        self.check(good | {"entries": 9, "head": "b" * 64})
+        self.assertTrue(self.sent.startswith(f"7 {'a' * 64} "))
+        self.assertEqual(len(self.heads.read_text().splitlines()), 2)
+
+    def test_problem_is_shown_and_not_noted_as_good(self):
+        item = self.check({"ok": False, "entries": 7, "head": "a" * 64, "count": 1, "problems": ["entry 3 was changed"]})
+        self.assertEqual((item["state"], item["kind"]), ("update", "audit"))
+        self.assertIn("entry 3 was changed", item["note"])
+        self.assertFalse(self.heads.exists())
+
+    def test_no_answer_is_a_warning(self):
+        self.assertEqual((self.check(None)["state"], self.heads.exists()), ("update", False))
 
 
 if __name__ == "__main__":

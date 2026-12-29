@@ -1,5 +1,5 @@
 """Daily check: which security tools, rule sets or OS packages have updates,
-and whether every daily backup ran.
+whether every daily backup ran, and whether the log of approvals and blocks is intact.
 
 It only looks and reports; it installs nothing (the owner decides when to
 update). The result goes to the spool as updates.json, which the API shows to
@@ -24,12 +24,13 @@ BACKUPS = {
     "aiedgeguard": "EdgeGuard", "erpnext": "ERPNext", "ai-helpdesk": "AI Helpdesk",
     "coolify": "Coolify", "n8n": "n8n", "botpress": "Botpress",
 }
+HEADS = Path.home() / "aiedge-security/decision-log-heads.txt"  # newest hash of each day's check
 BACKUP_MAX_HOURS = 26  # they run once a day, 02:00-02:50 Thai time
 
 
-def run(*args, timeout=180):
+def run(*args, timeout=180, text_in=None):
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout, input=text_in)
         return done.stdout + done.stderr
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -195,6 +196,38 @@ def backups(root=Path.home() / "aiedge-backups", at=None):
             "state": "update" if bad else "ok", "note": ", ".join(bad)}
 
 
+def verify_log(known):
+    """The log's own check, inside the API container. None = no answer."""
+    out = run("docker", "exec", "-i", "api-kdz0ri6ufzyyfkqxpwgwz1h1", "python", "-m", "app.decision_log",
+              "verify", "--known", "-", "--json", text_in=known)
+    try:
+        return json.loads(next(x for x in out.splitlines() if x.startswith("{")))
+    except (StopIteration, ValueError):
+        return None
+
+
+def decision_log(heads=HEADS, verify=verify_log):
+    """Check the hash chain of approvals and blocks against the hashes noted on earlier
+    days, then note today's. They are kept outside the database, so a rebuilt log shows."""
+    item = {"name": "บันทึกการอนุมัติและการบล็อก (hash chain)", "kind": "audit", "latest": "", "current": "?",
+            "state": "update", "note": "ตรวจไม่ได้"}
+    try:
+        known = heads.read_text(encoding="utf-8") if heads.exists() else ""
+        result = verify(known)
+        if not result:
+            return item
+        item["current"] = f"{result['entries']} รายการ"
+        if not result["ok"]:
+            item["note"] = f"พบ {result['count']} จุดผิดปกติ: " + "; ".join(result["problems"][:3])
+            return item
+        if result["entries"]:
+            with heads.open("a", encoding="utf-8") as handle:
+                handle.write(f"{result['entries']} {result['head']} {now()}\n")
+    except (OSError, KeyError, TypeError, UnicodeDecodeError):
+        return item
+    return item | {"state": "ok", "note": ""}
+
+
 def main():
     items = [
         software("Traefik (gateway)", image_version("aiedge-primary-gateway", ["traefik", "version"]), "traefik/traefik"),
@@ -213,6 +246,7 @@ def main():
         os_packages(),
         office_ip(),
         backups(),
+        decision_log(),
     ]
     # Trivy's database and the YARA rules refresh themselves every day.
     result = {"checked_at": now(), "items": items,
