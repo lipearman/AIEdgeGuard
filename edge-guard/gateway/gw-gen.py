@@ -599,9 +599,32 @@ if not LABS_ENABLED:
 #    dropped below 70 of the 100 tokens, see docs/rate-limiting.md.
 RL_WEB = {"average": 20, "period": "1s", "burst": 100}
 RL_BULK = {"average": 200, "period": "1s", "burst": 400}  # binary APIs (S3, uploads)
-m["gw-ratelimit-xff"] = {"rateLimit": {**RL_WEB, "sourceCriterion": {"ipStrategy": {"depth": 1}}}}
-m["gw-ratelimit-direct"] = {"rateLimit": dict(RL_WEB)}
-m["gw-ratelimit-direct-bulk"] = {"rateLimit": dict(RL_BULK)}
+# One IPv6 customer gets a whole /64 and can use a new address for every request, so the
+# limits count a /64 as one client. IPv4 is still counted per address.
+BY_XFF = {"ipStrategy": {"depth": 1, "ipv6Subnet": 64}}
+BY_PEER = {"ipStrategy": {"ipv6Subnet": 64}}
+m["gw-ratelimit-xff"] = {"rateLimit": {**RL_WEB, "sourceCriterion": BY_XFF}}
+m["gw-ratelimit-direct"] = {"rateLimit": {**RL_WEB, "sourceCriterion": BY_PEER}}
+m["gw-ratelimit-direct-bulk"] = {"rateLimit": {**RL_BULK, "sourceCriterion": BY_PEER}}
+# Requests open at the same time (slow requests, websockets): the rate limit does not see
+# them. One limit per client, then one per router for a flood from many addresses, so one
+# app that is full does not take the others down. Measured 2026-12-06..29: a real public
+# client had at most 58 open, the Coolify UI (tailnet) 231. Over the limit: 429.
+# depth 1000 finds no address, so every request of a router shares one counter. The default
+# (the Host header) is not used: a client could pick a new counter by changing the port in it.
+BY_ROUTER = {"ipStrategy": {"depth": 1000}}
+INFLIGHT = {"": (100, 300), "-bulk": (300, 600)}  # -bulk: tailnet-only ports and binary APIs
+for _sfx, (_client, _router) in INFLIGHT.items():
+    m[f"gw-inflight-xff{_sfx}"] = {"inFlightReq": {"amount": _client, "sourceCriterion": BY_XFF}}
+    m[f"gw-inflight-direct{_sfx}"] = {"inFlightReq": {"amount": _client, "sourceCriterion": BY_PEER}}
+    m[f"gw-inflight-router{_sfx}"] = {"inFlightReq": {"amount": _router, "sourceCriterion": BY_ROUTER}}
+
+
+def inflight(kind, bulk=False):
+    sfx = "-bulk" if bulk else ""
+    return [f"gw-inflight-{kind}{sfx}", f"gw-inflight-router{sfx}"]
+
+
 st["ping"] = {"manualRouting": True}
 eps["throttleauth"] = {"address": "127.0.0.1:8100", "forwardedHeaders": {"trustedIPs": ["127.0.0.1/32"]}}
 m["edge-throttle"] = {"forwardAuth": {"address": "http://127.0.0.1:8100/check", "trustForwardHeader": True, "maxResponseBodySize": 4096}}
@@ -620,6 +643,7 @@ XFF_EPS = {n for n, e in eps.items() if e.get("forwardedHeaders") and n != "thro
 DIRECT_EPS = {"local8080", "pilot"} | {f"local{p}" for p in LOCAL_RELAYS} | HAND_ADDED_DIRECT_EPS
 CROWDSEC = ("crowdsec", "crowdsec-no-appsec")
 OURS = {"edge-throttle", "gw-ratelimit-xff", "gw-ratelimit-direct", "gw-ratelimit-direct-bulk"}
+OURS |= {n for n in m if n.startswith("gw-inflight-")}
 limited = skipped = 0
 for name, rt in r.items():
     # Hand-made routers that set their own limits are left exactly as they are:
@@ -637,14 +661,15 @@ for name, rt in r.items():
     if not hit or not ep:
         continue
     if ep <= XFF_EPS:
-        rl = "gw-ratelimit-xff"
+        rl = ["gw-ratelimit-xff"] + inflight("xff", all(e.startswith("tail") for e in ep))
     elif ep <= DIRECT_EPS:
-        rl = "gw-ratelimit-direct-bulk" if mws[hit[0]] == "crowdsec-no-appsec" else "gw-ratelimit-direct"
+        bulk = mws[hit[0]] == "crowdsec-no-appsec"
+        rl = ["gw-ratelimit-direct-bulk" if bulk else "gw-ratelimit-direct"] + inflight("direct", bulk)
     else:
         skipped += 1
         continue
     i = hit[0]
-    rt["middlewares"] = [rl] + mws[: i + 1] + ["edge-throttle"] + mws[i + 1:]
+    rt["middlewares"] = rl + mws[: i + 1] + ["edge-throttle"] + mws[i + 1:]
     limited += 1
 # The CrowdSec UI (hand-added) has only basic auth. Its name is not in public DNS,
 # but a forged Host header reaches it through the Funnel, so limit password
@@ -652,14 +677,14 @@ for name, rt in r.items():
 # strings. One router per entrypoint, because the client IP is found differently.
 RL_LOGIN = {"average": 1, "period": "1s", "burst": 60}
 if "aes-crowdsec-ui" in r:
-    m["gw-ratelimit-login-xff"] = {"rateLimit": {**RL_LOGIN, "sourceCriterion": {"ipStrategy": {"depth": 1}}}}
-    m["gw-ratelimit-login-direct"] = {"rateLimit": dict(RL_LOGIN)}
+    m["gw-ratelimit-login-xff"] = {"rateLimit": {**RL_LOGIN, "sourceCriterion": BY_XFF}}
+    m["gw-ratelimit-login-direct"] = {"rateLimit": {**RL_LOGIN, "sourceCriterion": BY_PEER}}
     _ui = r["aes-crowdsec-ui"]
-    for _n, _ep, _rl in (
-        ("aes-crowdsec-ui", "funnelroot443", "gw-ratelimit-login-xff"),
-        ("aes-crowdsec-ui-local", "local8080", "gw-ratelimit-login-direct"),
+    for _n, _ep, _rl, _kind in (
+        ("aes-crowdsec-ui", "funnelroot443", "gw-ratelimit-login-xff", "xff"),
+        ("aes-crowdsec-ui-local", "local8080", "gw-ratelimit-login-direct", "direct"),
     ):
-        r[_n] = {**_ui, "entryPoints": [_ep], "middlewares": [_rl, "crowdsec-no-appsec", "edge-throttle", "crowdsec-ui-auth"]}
+        r[_n] = {**_ui, "entryPoints": [_ep], "middlewares": [_rl, *inflight(_kind), "crowdsec-no-appsec", "edge-throttle", "crowdsec-ui-auth"]}
 print(f"rate limit: {limited} routers limited, {skipped} private routers left alone")
 
 def add_agents_office(http):
@@ -762,12 +787,16 @@ for _ep in ("funnelroot443", "funnelroot10000"):
         "entryPoints": [_ep],
         "rule": "PathPrefix(`/`)",
         "priority": 1,
-        "middlewares": ["gw-ratelimit-xff", "crowdsec-no-appsec", "edge-throttle",
+        "middlewares": ["gw-ratelimit-xff", *inflight("xff"), "crowdsec-no-appsec", "edge-throttle",
                         "public-clear-private-auth", "fallback-not-found"],
         "service": "restored-edgeguard",
     }
 
-dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
+class NoAlias(yaml.SafeDumper):
+    ignore_aliases = lambda self, data: True  # one dict is used in several middlewares
+
+
+dump = lambda d: yaml.dump(d, Dumper=NoAlias, sort_keys=False, allow_unicode=True, width=1000)
 open(f"{out_dir}/traefik.yaml.new", "w", encoding="utf-8").write(dump(st))
 open(f"{out_dir}/routes.yaml.new", "w", encoding="utf-8").write(dump(cfg))
 print("entrypoints:", ", ".join(eps))
