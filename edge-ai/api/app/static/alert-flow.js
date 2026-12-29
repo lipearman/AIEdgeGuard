@@ -968,10 +968,11 @@ async function loadUpdates() {
   box.replaceChildren();
   const details = el("details");
   const when = data.checked_at ? new Date(data.checked_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "–";
-  // A failed backup is not an update: name it first, or it hides behind the count.
-  const updates = waiting.filter((x) => x.kind !== "backup").length;
+  // A failed backup or log check is not an update: name it first, or it hides behind the count.
+  const updates = waiting.filter((x) => x.kind !== "backup" && x.kind !== "audit").length;
   const parts = [];
-  if (updates < waiting.length) parts.push("⚠ การสำรองข้อมูลมีปัญหา");
+  if (waiting.some((x) => x.kind === "audit")) parts.push("⚠ บันทึกการอนุมัติและการบล็อกตรวจไม่ผ่าน");
+  if (waiting.some((x) => x.kind === "backup")) parts.push("⚠ การสำรองข้อมูลมีปัญหา");
   if (updates) parts.push(`มีอัปเดตที่ควรติดตั้ง ${updates} รายการ`);
   details.append(el("summary", "", waiting.length
     ? `${parts.join(" · ")} · ตรวจล่าสุด ${when}`

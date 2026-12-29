@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from app import applicability, assets, case_checks, cases, epss, evaluation, gateway_flow, intelligence, investigation, knowledge, retro_hunt, reviews, telemetry, traffic, triage, watcher, worker
 from app.agents import attack, decider, decision, defense, detection, learning
 from app import alert_flow, arena, chat, comparison, live_feed
-from app import containment, identity, signoffs
+from app import containment, decision_log, identity, signoffs
 from app.agents.analysis import AnalysisResult, analyze_event
 from app.config import settings
 from app.integrations import crowdsec_client, dashboard_db, db, ollama_client, openai_client
@@ -45,6 +45,7 @@ _background: list[asyncio.Task] = []
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.init_schema()
+    await decision_log.init_schema()
     await dashboard_db.init_schema()
     await comparison.init_schema()
     await live_feed.init_schema()

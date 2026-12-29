@@ -89,6 +89,25 @@ docker exec <api> python -m app.expire_cli undo <batch> --by <name>
 
 `preview` prints the exact `apply` command. `apply` changes nothing if the count differs from the preview. Two-person requests are never included. Each batch is written to the audit log.
 
+## Proof that the record was not changed
+
+Every change of a decision (request, approval, rejection, block, undo, deletion) adds one entry to `decision_log`. A database trigger writes it, so a change made with SQL is recorded too. Each entry contains the hash of the one before it: an edited or removed entry breaks the chain.
+
+```
+docker exec <api> python -m app.decision_log verify
+```
+
+The check also compares the newest entry of each decision with the decision itself. It runs every morning (`update_check.py`), and the Alert Flow page warns signed-in users when it fails or cannot run. Each good run notes the newest hash in `~/aiedge-security/decision-log-heads.txt`, outside the database, and later runs check that the log still contains it.
+
+Limits:
+
+- It shows a change; it does not prevent or repair one. Use a backup for that.
+- Decisions from before the log existed were recorded as they were on its first day.
+- Requests the policy refused at once are not recorded, unless something changes them later.
+- Bans that CrowdSec makes by itself are not decisions of EdgeGuard and are not in this log.
+- Somebody with full control of the server can rebuild the log and the noted hashes. A copy of the newest hash on another computer closes that gap.
+- After a restore of an older backup the check reports the noted hashes as gone. Move the notes file aside after confirming the restore.
+
 ## Code
 
 | Part | File |
@@ -97,6 +116,7 @@ docker exec <api> python -m app.expire_cli undo <batch> --by <name>
 | Policy and executor | `edge-ai/api/app/agents/defense.py`, `edge-ai/api/app/policy.yaml` |
 | Wazuh API client | `edge-ai/api/app/integrations/wazuh_client.py` |
 | Approvals columns | `edge-ai/api/app/integrations/db.py` |
+| Hash chain | `edge-ai/api/app/decision_log.py` |
 | Dashboard | `edge-ai/api/app/static/containment.js`, `dashboard.js` (Approvals) |
 | Agent scripts | `edge-guard/containment/` |
 | Tests | `edge-ai/api/tests/test_containment.py` |
