@@ -98,8 +98,10 @@ To apply a change (shown for `profiles.yaml`), copy the file to the server and r
 C=aiedge-gateway-crowdsec-1
 docker exec $C cat /etc/crowdsec/profiles.yaml > ~/aiedge-security/crowdsec-profiles.bak.yaml
 docker exec -i $C sh -c 'cat > /etc/crowdsec/profiles.yaml' < profiles.yaml
-docker exec $C crowdsec -t && docker kill -s HUP $C   # reload only if the check passes
+docker exec $C crowdsec -t && docker exec $C kill -HUP 1   # reload only if the check passes
 ```
+
+Never reload with `docker kill -s HUP`: Docker then treats the container as stopped by hand and does not start it after a server restart, and without CrowdSec the gateway answers 403 to everyone. This happened on 2026-12-29. If it was used, `docker restart` the container.
 
 If the check fails, write the backup back the same way.
 
