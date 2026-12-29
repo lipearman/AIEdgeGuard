@@ -76,6 +76,14 @@ CREATE TABLE IF NOT EXISTS decisions (
 ALTER TABLE decisions ADD COLUMN IF NOT EXISTS required_approvals int NOT NULL DEFAULT 1;
 ALTER TABLE decisions ADD COLUMN IF NOT EXISTS approvals jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE decisions ADD COLUMN IF NOT EXISTS decided_by text NOT NULL DEFAULT '';
+-- Asked every few seconds by the background loops and the open pages. Without these,
+-- each question reads a whole table, and takes longer with every stored alert.
+CREATE INDEX IF NOT EXISTS decisions_status ON decisions(status);
+CREATE INDEX IF NOT EXISTS decisions_enforced ON decisions(target, action, executed_at)
+    WHERE status IN ('executed', 'reverted');
+CREATE INDEX IF NOT EXISTS incidents_waiting ON incidents(id) WHERE analysis IS NULL;
+CREATE INDEX IF NOT EXISTS incidents_skipped ON incidents(analyzed_at)
+    WHERE analysis->'execution_provenance'->>'execution' = 'skipped_daily_limit';
 CREATE TABLE IF NOT EXISTS attacks (
     id                serial PRIMARY KEY,
     created_at        timestamptz NOT NULL DEFAULT now(),
@@ -720,19 +728,33 @@ async def count_known_user_hits(ip: str, days: int) -> int:
     return int(row[0]) if row else 0
 
 
-async def list_analyzed_without_decision() -> list[dict]:
+async def list_analyzed_without_decision(hours: int | None = None) -> list[dict]:
+    """The newest 50 analyses without a decision; with hours, only analyses that recent.
+
+    Looking through the whole history takes seconds of CPU. The ids are found
+    first, so the large analysis and event values are read only for the result.
+    """
+    recent = "analyzed_at > now() - make_interval(hours => %s)"
     async with await _connect() as conn:
         cur = await conn.execute(
-            """
+            f"""
+            WITH candidates AS MATERIALIZED (
+                SELECT id, alert_id FROM incidents
+                 WHERE analyzed_at IS NOT NULL AND {recent if hours else 'TRUE'}
+            ), undecided AS MATERIALIZED (
+                SELECT c.id FROM candidates c
+                 WHERE NOT EXISTS (
+                       SELECT 1 FROM decisions d
+                        WHERE d.incident_alert_id = c.alert_id)
+                 ORDER BY c.id DESC LIMIT 50
+            )
             SELECT i.alert_id, i.source_ip, i.severity, i.reason, i.analysis,
                    coalesce(i.event->'event'->'source'->>'cn', '') AS country
-              FROM incidents i
+              FROM incidents i JOIN undecided USING (id)
              WHERE i.analysis IS NOT NULL
-               AND NOT EXISTS (
-                   SELECT 1 FROM decisions d
-                    WHERE d.incident_alert_id = i.alert_id)
-             ORDER BY i.id DESC LIMIT 50
-            """
+             ORDER BY i.id DESC
+            """,
+            (hours,) if hours else (),
         )
         rows = await cur.fetchall()
     cols = ["alert_id", "source_ip", "severity", "reason", "analysis", "country"]
