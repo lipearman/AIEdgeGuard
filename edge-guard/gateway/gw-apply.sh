@@ -80,12 +80,30 @@ for i in $(seq 1 30); do [ "$(code -H "Host: $H" http://127.0.0.1:18104/AIEdgeGu
 FAIL=""
 expect "443 /AIEdgeGuard/health"            '200'     -H "Host: $H" http://127.0.0.1:18104/AIEdgeGuard/health
 # relays retired 2026-12-10: unknown paths must 404 at once (no catch-all left)
-expect "443 / -> 404 (no catch-all)"        '404'     -H "Host: $H" http://127.0.0.1:18104/
+expect "443 unknown path -> 404 (no catch-all)" '404' -H "Host: $H" http://127.0.0.1:18104/gw-apply-no-such-path
+# The dashboard at / is open to everyone, but only tailnet visitors get the full data. The
+# X-Forwarded-For stands in for the visitor. dash VIEW NAME curl-args: what the data must be.
+dash() {
+  local want=$1 name=$2; shift 2; local body got=error
+  body=$(curl -s --max-time 20 "$@" http://127.0.0.1:18104/_dash/data/status.json)
+  case $body in *'"containers"'*|*'"kernel"'*) got=full;; '{"ts"'*) got=public;; esac
+  printf '%-44s %s (want %s)\n' "$name" "$got" "$want"
+  [ "$got" = "$want" ] || FAIL="$FAIL $name"
+}
+expect "443 / dashboard, tailnet IP (Coolify)" '200'  -H "Host: $H" -H "X-Forwarded-For: 100.100.10.10" http://127.0.0.1:18104/
+expect "443 / dashboard, other IP"          '200'     -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" http://127.0.0.1:18104/
+expect "443 / dashboard POST -> 404"        '404'     -X POST -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" http://127.0.0.1:18104/
+expect "443 /_dash/apps.json, other IP -> 404" '404'  -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" -H "X-Dash-View: full" http://127.0.0.1:18104/_dash/apps.json
+dash full   "443 dashboard data, tailnet IP"          -H "Host: $H" -H "X-Forwarded-For: 100.100.10.10"
+dash public "443 dashboard data, other IP"            -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9"
+dash public "443 dashboard data, forged header"       -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" -H "X-Dash-View: full"
+dash public "443 dashboard data, Funnel"              -H "Host: $H" -H "X-Forwarded-For: 100.100.10.10" -H "Tailscale-Funnel-Request: ?1" -H "X-Dash-View: full"
 expect "443 /claimplus.html -> 404"         '404'     -H "Host: $H" http://127.0.0.1:18104/claimplus.html
-expect "443 /AiTradingHunter/ (local app)"  '200'   -H "Host: $H" http://127.0.0.1:18104/AiTradingHunter/
+expect "443 /AiTradingHunter/ is off"       '404'   -H "Host: $H" http://127.0.0.1:18104/AiTradingHunter/
+expect "8080 /AiTradingHunter/ is off"      '404'   -H "Host: 100.69.7.7" http://127.0.0.1:8080/AiTradingHunter/
 expect "443 /suno/api/health -> 404"        '404'     -H "Host: $H" http://127.0.0.1:18104/suno/api/health
-expect "443 /labs/juice/ needs auth"      '401'     -H "Host: $H" http://127.0.0.1:18104/labs/juice/
-expect "443 /labs/dvwa/ needs auth"       '401'     -H "Host: $H" http://127.0.0.1:18104/labs/dvwa/
+expect "443 /labs/juice/ is off"          '404'     -H "Host: $H" http://127.0.0.1:18104/labs/juice/
+expect "443 /labs/dvwa/ is off"          '404'     -H "Host: $H" http://127.0.0.1:18104/labs/dvwa/
 expect "10000 / -> 404 (no catch-all)"      '404'     -H "Host: $H" http://127.0.0.1:18101/
 expect "10000 /forgemind/ -> 404"           '404'     -H "Host: $H" http://127.0.0.1:18101/forgemind/
 expect "10000 ERPNext /api/method/ping"     '200'     -H "Host: $H" http://127.0.0.1:18101/api/method/ping
@@ -104,6 +122,10 @@ expect "14000 helpdesk"                     '200'     -H "Host: ai-edge-server:1
 expect "443 /claimplus/api/health (local app)" '200'   -H "Host: $H" http://127.0.0.1:18104/claimplus/api/health
 expect "443 /claimplus -> /claimplus/docs"  '30[1278]' -H "Host: $H" http://127.0.0.1:18104/claimplus
 expect "443 /sarentour/health (local app)"  '200'     -H "Host: $H" http://127.0.0.1:18104/sarentour/health
+expect "443 /botpress/desk (local, Coolify)" '200'   -H "Host: $H" http://127.0.0.1:18104/botpress/desk
+expect "443 /botpress/api needs login"     '401'   -H "Host: $H" http://127.0.0.1:18104/botpress/api/bootstrap
+expect "443 /phonelink/health (Coolify)"    '200'     -H "Host: $H" http://127.0.0.1:18104/phonelink/health
+expect "443 /phonelink/api needs login"     '401'     -H "Host: $H" http://127.0.0.1:18104/phonelink/api/hosts
 expect "443 /sarentour.html -> 404"         '404'     -H "Host: $H" http://127.0.0.1:18104/sarentour.html
 expect "18791 agent-os healthz (local app)" '200'     -H "Host: ai-edge-server:18791" http://127.0.0.1:18111/healthz
 expect "8080 /AIEdgeGuard/health (local API)" '200'    -H "Host: 100.69.7.7" http://127.0.0.1:8080/AIEdgeGuard/health
@@ -148,7 +170,12 @@ if [ -n "$HAS_COOLIFY" ]; then
   expect "443 Coolify webhook, GitHub IP (unsigned)" '200' -X POST -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" -H "Content-Type: application/json" -d '{}' $WH
   expect "443 Coolify webhook, other IP refused"  '403' -X POST -H "Host: $H" -H "X-Forwarded-For: 203.0.113.9" -H "Content-Type: application/json" -d '{}' $WH
   expect "443 Coolify webhook, GET not routed"    '404' -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" $WH
-  expect "443 Coolify UI /login not routed"       '404' -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" http://127.0.0.1:18104/login
+  # /login on :443 is the ERPNext login (ERP_EPS in gw-gen.py); it must never be Coolify's.
+  if curl -s --max-time 20 -H "Host: $H" -H "X-Forwarded-For: 140.82.112.10" http://127.0.0.1:18104/login | grep -qi coolify; then
+    echo "443 /login shows the Coolify UI (must not)"; FAIL="$FAIL coolify-login-public"
+  else
+    echo "443 /login is not the Coolify UI               ok"
+  fi
   # Tailnet side (tailscale serve :8448/:6001/:6002 -> 18113/18114/18115).
   # Realtime answers 400 to a websocket handshake with an unknown app key; a
   # missing route would be Traefik's 404.
@@ -162,8 +189,6 @@ if [ -n "$HAS_COOLIFY" ]; then
 ' "8450 coolify-autodeploy-test" "skipped (the app is not running)"
   fi
 fi
-pilot=$(docker run --rm --network aiedge-apps curlimages/curl:latest -s -o /dev/null -w '%{http_code}' -H 'Host: juicelab.lab.local' http://$GW:80/ 2>/dev/null || echo skip)
-echo "pilot juicelab.lab.local                     $pilot (want 200)"
 
 if [ -n "$FAIL" ]; then rollback "checks failed:$FAIL"; fi
 docker rm $GW-old >/dev/null && echo "== OK, old container removed; log $LOG"

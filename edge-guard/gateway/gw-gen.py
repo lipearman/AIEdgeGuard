@@ -263,10 +263,15 @@ for host, svc in {"juicelab.lab.local": "lab-juice", "dvwa.lab.local": "lab-dvwa
     }
 
 # ---- apps moved to ai-edge-server (cutover 2026-12-06) -------------------
-# Same paths as llm-server. The public host is view-only inside AiTradingHunter
-# (AITH_VIEW_ONLY_HOSTS); LAN :8080 keeps owner control, as on llm-server.
+# Same paths as llm-server.
+# AiTradingHunter is off since 2026-12-25 (not used any more; its Coolify apps are stopped and
+# its data is kept). To bring it back, delete the clean-up loop below, put this line in apps,
+# and expect 200 again in gw-apply.sh:
+#     "aith": ("/AiTradingHunter", "http://aitradinghunter:8800"),
+for _d, _names in ((r, ("aes-aith", "local8080-aith")), (m, ("aith-slash", "aith-strip")), (s, ("aes-aith",))):
+    for _n in _names:
+        _d.pop(_n, None)
 apps = {
-    "aith": ("/AiTradingHunter", "http://aitradinghunter:8800"),
     "metatrader": ("/MetaTreader", "http://hunting-web:8600"),
 }
 for name, (prefix, url) in apps.items():
@@ -287,6 +292,21 @@ for name, (prefix, url) in apps.items():
         "priority": 1000,
         "middlewares": pub + [f"{name}-slash", f"{name}-strip"],
         "service": f"aes-{name}",
+    }
+
+# ---- BotPress Newsroom (Coolify service botpress, 2026-12-23) -----------
+# Next.js built with basePath /botpress, so the prefix is NOT stripped. Reached by
+# the Coolify service name botpress-web on aiedge-apps (never name a Coolify service
+# "api"/"web": restored-edgeguard is reached as plain http://api:8000).
+s["aes-botpress"] = {"loadBalancer": {"servers": [{"url": "http://botpress-web:3000"}]}}
+for _rn, _ep, _host in (("aes-botpress", "funnelroot443", f"{HOST} && "),
+                        ("local8080-botpress", "local8080", "!Host(`ai-edge-server`) && ")):
+    r[_rn] = {
+        "entryPoints": [_ep],
+        "rule": _host + "(Path(`/botpress`) || PathPrefix(`/botpress/`))",
+        "priority": 1000,
+        "middlewares": list(pub),
+        "service": "aes-botpress",
     }
 
 # ---- API apps moved from llm-server (2026-12-07) --------------------------
@@ -324,13 +344,15 @@ for app, (url, docs_re) in api_apps.items():
 # ---- ERPNext (moved from llm-server 2026-12-07) on Funnel :10000 ----------
 # Same paths llm-server's Caddy (main-gateway) sent to the ERPNext frontend.
 # /demo, /forgemind and the :10000 root stay on llm-server (relay-10000).
+# ERPNext is served on both Funnel ports: :443 (the main URL) and :10000.
+ERP_EPS = ["funnelroot10000", "funnelroot443"]
 s["aes-erpnext"] = {"loadBalancer": {"servers": [{"url": "http://erpnext-frontend:8080"}]}}
 ERP_PATHS = ["/assets", "/app", "/desk", "/api/method", "/api/resource", "/api/v2", "/files",
              "/method", "/socket.io", "/login"]
 erp_rule = " || ".join(f"Path(`{p}`) || PathPrefix(`{p}/`)" for p in ERP_PATHS)
 erp_rule += " || Path(`/website_script.js`) || Path(`/favicon.ico`)"
 r["aes-erpnext"] = {
-    "entryPoints": ["funnelroot10000"],
+    "entryPoints": list(ERP_EPS),
     "rule": f"{HOST} && ({erp_rule})",
     "priority": 1000,
     "middlewares": pub,
@@ -341,17 +363,29 @@ r["aes-erpnext"] = {
 m["aes-erpnext-to-desk"] = {"redirectRegex": {"regex": "^https?://[^/]+/erpnext/?$", "replacement": "/desk", "permanent": False}}
 m["aes-erpnext-strip"] = {"stripPrefix": {"prefixes": ["/erpnext"]}}
 r["aes-erpnext-entry"] = {
-    "entryPoints": ["funnelroot10000"],
+    "entryPoints": list(ERP_EPS),
     "rule": f"{HOST} && (Path(`/erpnext`) || Path(`/erpnext/`))",
     "priority": 1100,
     "middlewares": pub + ["aes-erpnext-to-desk"],
     "service": "aes-erpnext",
 }
 r["aes-erpnext-prefixed"] = {
-    "entryPoints": ["funnelroot10000"],
+    "entryPoints": list(ERP_EPS),
     "rule": f"{HOST} && PathPrefix(`/erpnext/`)",
     "priority": 1050,
     "middlewares": pub + ["aes-erpnext-strip"],
+    "service": "aes-erpnext",
+}
+
+# ERPNext realtime: the frontend nginx forces Origin: http://frontend on /socket.io but passes
+# Host through, and Frappe realtime rejects Host != Origin ("Invalid origin"). Rewrite Host to
+# the site name for /socket.io only (crowdsec runs first, on the real Host). 2026-12-16
+m["aes-erpnext-socketio-host"] = {"headers": {"customRequestHeaders": {"Host": "frontend"}}}
+r["aes-erpnext-socketio"] = {
+    "entryPoints": list(ERP_EPS),
+    "rule": f"{HOST} && (Path(`/socket.io`) || PathPrefix(`/socket.io/`))",
+    "priority": 1010,
+    "middlewares": pub + ["aes-erpnext-socketio-host"],
     "service": "aes-erpnext",
 }
 
@@ -424,11 +458,17 @@ r["aes-agent-os"] = {
 # CrowdSec middleware with AppSec off. IP reputation / bans still apply.
 BINARY_APIS = {"4566", "8888", "8200", "8766"}
 import copy
-# Live mode keeps "not banned" for an IP in its cache; the default 60 s let a
-# scanner banned mid-scan go on for almost a minute (measured 58 s on
-# 2026-12-22). 10 s costs one LAPI query per IP per 10 s.
+# Stream mode: every 10 s the gateway fetches the changes to the ban list and looks addresses up in
+# its own memory. All routers share one list. The live mode used before asked CrowdSec about every
+# new address (about 0.1 s of CPU each), so a few hundred new addresses at once made the gateway
+# slow and answer 403 to visitors nobody had banned (2026-12-29).
+# A new ban or an unban takes up to 10 s. updateMaxFailure stays at its default 0: one failed fetch
+# answers 403 to everyone until the next good one. A higher value would lose the existing bans
+# when the gateway starts before CrowdSec (plugin 1.3.5 then asks only for changes).
 for _cfg in m["crowdsec"]["plugin"].values():
-    _cfg["defaultDecisionSeconds"] = 10
+    _cfg["crowdsecMode"] = "stream"
+    _cfg["updateIntervalSeconds"] = 10
+    _cfg.pop("defaultDecisionSeconds", None)  # live mode only
 m["crowdsec-no-appsec"] = copy.deepcopy(m["crowdsec"])
 for _cfg in m["crowdsec-no-appsec"]["plugin"].values():
     _cfg["crowdsecAppsecEnabled"] = False
@@ -495,6 +535,60 @@ cfg["tcp"] = {
     "services": {"gitea-ssh-2322": {"loadBalancer": {"servers": [{"address": "100.99.80.84:2322"}]}}},
 }
 
+# ---- PhoneLink (Coolify app, network alias phonelink, 2026-12-24) ----------
+# The server knows its base path (server.basePath), so the prefix is NOT stripped.
+# AppSec is off: SMS text is free text and the WAF would block messages. The rate limit,
+# CrowdSec IP bans, the throttle and PhoneLink's own login limit apply.
+s["aes-phonelink"] = {"loadBalancer": {"servers": [{"url": "http://phonelink:8080"}]}}
+r["aes-phonelink"] = {
+    "entryPoints": ["funnelroot443"],
+    "rule": f"{HOST} && (Path(`/phonelink`) || PathPrefix(`/phonelink/`))",
+    "priority": 1000,
+    "middlewares": list(pub_binary),
+    "service": "aes-phonelink",
+}
+
+# ---- Server dashboard on the :443 root (Coolify app ai-edge-dashboard, 2026-12-24) ----------
+# Open to everyone, in two views. The dashboard's nginx serves the full data only for
+# X-Dash-View: full; both routers set that header themselves, over whatever the visitor sent.
+# :443 is a Funnel port, so aes-dashboard must match tailnet visitors only: everyone else falls
+# through to aes-dashboard-public (no versions, app or container names). Tailscale overwrites
+# X-Forwarded-For with the visitor's address (tailnet = 100.64.0.0/10 or fd7a:115c:a1e0::/48).
+# The allowlist checks the address a second time (depth 1, same as aes-coolify-github-only).
+s["aes-dashboard"] = {"loadBalancer": {"servers": [{"url": "http://ai-edge-dashboard:8080"}]}}
+m["aes-dashboard-tailnet-only"] = {"ipAllowList": {
+    "sourceRange": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"], "ipStrategy": {"depth": 1}, "rejectStatusCode": 404}}
+m["aes-dashboard-view-full"] = {"headers": {"customRequestHeaders": {"X-Dash-View": "full"}}}
+m["aes-dashboard-view-public"] = {"headers": {"customRequestHeaders": {"X-Dash-View": "public"}}}
+TAILNET_XFF = r"^(100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+|fd7a:115c:a1e0:[0-9a-f:]+)$"
+r["aes-dashboard"] = {
+    "entryPoints": ["funnelroot443"],
+    "rule": f"{HOST} && (Path(`/`) || PathPrefix(`/_dash/`)) && (Method(`GET`) || Method(`HEAD`))"
+            f" && HeaderRegexp(`X-Forwarded-For`, `{TAILNET_XFF}`) && !HeaderRegexp(`Tailscale-Funnel-Request`, `.`)",
+    "priority": 1000,
+    "middlewares": pub + ["aes-dashboard-tailnet-only", "aes-dashboard-view-full"],
+    "service": "aes-dashboard",
+}
+r["aes-dashboard-public"] = {
+    "entryPoints": ["funnelroot443"],
+    "rule": f"{HOST} && (Path(`/`) || PathPrefix(`/_dash/`)) && (Method(`GET`) || Method(`HEAD`))",
+    "priority": 900,
+    "middlewares": pub + ["aes-dashboard-view-public"],
+    "service": "aes-dashboard",
+}
+
+# ---- Attack Lab off (2026-12-24) -------------------------------------------
+# The containers are stopped; set True and start them again to bring the labs back.
+LABS_ENABLED = False
+if not LABS_ENABLED:
+    _labs = {"lab-juice", "lab-dvwa", "lab-php"}
+    for _n in [n for n, rt in r.items() if rt.get("service") in _labs]:
+        del r[_n]
+    for _n in _labs:
+        s.pop(_n, None)
+    for _n in ("labs-auth", "labs-slash", "labs-root-redirect", "strip-labs-php", "strip-labs-dvwa", "strip-labs-juice"):
+        m.pop(_n, None)
+
 # ---- rate limiting (roadmap: Rate limiting) --------------------------------
 # 1. Baseline: every public HTTP router gets a per-client-IP Traefik rateLimit
 #    before CrowdSec (cheap, in memory; floods never reach LAPI/AppSec).
@@ -511,9 +605,32 @@ cfg["tcp"] = {
 #    dropped below 70 of the 100 tokens, see docs/rate-limiting.md.
 RL_WEB = {"average": 20, "period": "1s", "burst": 100}
 RL_BULK = {"average": 200, "period": "1s", "burst": 400}  # binary APIs (S3, uploads)
-m["gw-ratelimit-xff"] = {"rateLimit": {**RL_WEB, "sourceCriterion": {"ipStrategy": {"depth": 1}}}}
-m["gw-ratelimit-direct"] = {"rateLimit": dict(RL_WEB)}
-m["gw-ratelimit-direct-bulk"] = {"rateLimit": dict(RL_BULK)}
+# One IPv6 customer gets a whole /64 and can use a new address for every request, so the
+# limits count a /64 as one client. IPv4 is still counted per address.
+BY_XFF = {"ipStrategy": {"depth": 1, "ipv6Subnet": 64}}
+BY_PEER = {"ipStrategy": {"ipv6Subnet": 64}}
+m["gw-ratelimit-xff"] = {"rateLimit": {**RL_WEB, "sourceCriterion": BY_XFF}}
+m["gw-ratelimit-direct"] = {"rateLimit": {**RL_WEB, "sourceCriterion": BY_PEER}}
+m["gw-ratelimit-direct-bulk"] = {"rateLimit": {**RL_BULK, "sourceCriterion": BY_PEER}}
+# Requests open at the same time (slow requests, websockets): the rate limit does not see
+# them. One limit per client, then one per router for a flood from many addresses, so one
+# app that is full does not take the others down. Measured 2026-12-06..29: a real public
+# client had at most 58 open, the Coolify UI (tailnet) 231. Over the limit: 429.
+# depth 1000 finds no address, so every request of a router shares one counter. The default
+# (the Host header) is not used: a client could pick a new counter by changing the port in it.
+BY_ROUTER = {"ipStrategy": {"depth": 1000}}
+INFLIGHT = {"": (100, 300), "-bulk": (300, 600)}  # -bulk: tailnet-only ports and binary APIs
+for _sfx, (_client, _router) in INFLIGHT.items():
+    m[f"gw-inflight-xff{_sfx}"] = {"inFlightReq": {"amount": _client, "sourceCriterion": BY_XFF}}
+    m[f"gw-inflight-direct{_sfx}"] = {"inFlightReq": {"amount": _client, "sourceCriterion": BY_PEER}}
+    m[f"gw-inflight-router{_sfx}"] = {"inFlightReq": {"amount": _router, "sourceCriterion": BY_ROUTER}}
+
+
+def inflight(kind, bulk=False):
+    sfx = "-bulk" if bulk else ""
+    return [f"gw-inflight-{kind}{sfx}", f"gw-inflight-router{sfx}"]
+
+
 st["ping"] = {"manualRouting": True}
 eps["throttleauth"] = {"address": "127.0.0.1:8100", "forwardedHeaders": {"trustedIPs": ["127.0.0.1/32"]}}
 m["edge-throttle"] = {"forwardAuth": {"address": "http://127.0.0.1:8100/check", "trustForwardHeader": True, "maxResponseBodySize": 4096}}
@@ -532,8 +649,15 @@ XFF_EPS = {n for n, e in eps.items() if e.get("forwardedHeaders") and n != "thro
 DIRECT_EPS = {"local8080", "pilot"} | {f"local{p}" for p in LOCAL_RELAYS} | HAND_ADDED_DIRECT_EPS
 CROWDSEC = ("crowdsec", "crowdsec-no-appsec")
 OURS = {"edge-throttle", "gw-ratelimit-xff", "gw-ratelimit-direct", "gw-ratelimit-direct-bulk"}
+OURS |= {n for n in m if n.startswith("gw-inflight-")}
 limited = skipped = 0
 for name, rt in r.items():
+    # Hand-made routers that set their own limits are left exactly as they are:
+    # gwtest-* (attack-lab tests on :8080 keep X-Forwarded-For limits, no throttle)
+    # and routers with a gw-ratelimit-login-* limiter (CrowdSec web UI).
+    if name.startswith("gwtest-") or any(str(x).startswith("gw-ratelimit-login-") for x in (rt.get("middlewares") or [])):
+        skipped += 1
+        continue
     # The input is the live config (already generated once): start clean.
     mws = [x for x in (rt.get("middlewares") or []) if x not in OURS]
     if "middlewares" in rt:
@@ -543,30 +667,30 @@ for name, rt in r.items():
     if not hit or not ep:
         continue
     if ep <= XFF_EPS:
-        rl = "gw-ratelimit-xff"
+        rl = ["gw-ratelimit-xff"] + inflight("xff", all(e.startswith("tail") for e in ep))
     elif ep <= DIRECT_EPS:
-        rl = "gw-ratelimit-direct-bulk" if mws[hit[0]] == "crowdsec-no-appsec" else "gw-ratelimit-direct"
+        bulk = mws[hit[0]] == "crowdsec-no-appsec"
+        rl = ["gw-ratelimit-direct-bulk" if bulk else "gw-ratelimit-direct"] + inflight("direct", bulk)
     else:
         skipped += 1
         continue
     i = hit[0]
-    rt["middlewares"] = [rl] + mws[: i + 1] + ["edge-throttle"] + mws[i + 1:]
+    rt["middlewares"] = rl + mws[: i + 1] + ["edge-throttle"] + mws[i + 1:]
     limited += 1
-
 # The CrowdSec UI (hand-added) has only basic auth. Its name is not in public DNS,
 # but a forged Host header reaches it through the Funnel, so limit password
 # guessing and let CrowdSec decisions apply. No AppSec: the UI shows attack
 # strings. One router per entrypoint, because the client IP is found differently.
 RL_LOGIN = {"average": 1, "period": "1s", "burst": 60}
 if "aes-crowdsec-ui" in r:
-    m["gw-ratelimit-login-xff"] = {"rateLimit": {**RL_LOGIN, "sourceCriterion": {"ipStrategy": {"depth": 1}}}}
-    m["gw-ratelimit-login-direct"] = {"rateLimit": dict(RL_LOGIN)}
+    m["gw-ratelimit-login-xff"] = {"rateLimit": {**RL_LOGIN, "sourceCriterion": BY_XFF}}
+    m["gw-ratelimit-login-direct"] = {"rateLimit": {**RL_LOGIN, "sourceCriterion": BY_PEER}}
     _ui = r["aes-crowdsec-ui"]
-    for _n, _ep, _rl in (
-        ("aes-crowdsec-ui", "funnelroot443", "gw-ratelimit-login-xff"),
-        ("aes-crowdsec-ui-local", "local8080", "gw-ratelimit-login-direct"),
+    for _n, _ep, _rl, _kind in (
+        ("aes-crowdsec-ui", "funnelroot443", "gw-ratelimit-login-xff", "xff"),
+        ("aes-crowdsec-ui-local", "local8080", "gw-ratelimit-login-direct", "direct"),
     ):
-        r[_n] = {**_ui, "entryPoints": [_ep], "middlewares": [_rl, "crowdsec-no-appsec", "edge-throttle", "crowdsec-ui-auth"]}
+        r[_n] = {**_ui, "entryPoints": [_ep], "middlewares": [_rl, *inflight(_kind), "crowdsec-no-appsec", "edge-throttle", "crowdsec-ui-auth"]}
 print(f"rate limit: {limited} routers limited, {skipped} private routers left alone")
 
 def add_agents_office(http):
@@ -669,12 +793,16 @@ for _ep in ("funnelroot443", "funnelroot10000"):
         "entryPoints": [_ep],
         "rule": "PathPrefix(`/`)",
         "priority": 1,
-        "middlewares": ["gw-ratelimit-xff", "crowdsec-no-appsec", "edge-throttle",
+        "middlewares": ["gw-ratelimit-xff", *inflight("xff"), "crowdsec-no-appsec", "edge-throttle",
                         "public-clear-private-auth", "fallback-not-found"],
         "service": "restored-edgeguard",
     }
 
-dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
+class NoAlias(yaml.SafeDumper):
+    ignore_aliases = lambda self, data: True  # one dict is used in several middlewares
+
+
+dump = lambda d: yaml.dump(d, Dumper=NoAlias, sort_keys=False, allow_unicode=True, width=1000)
 open(f"{out_dir}/traefik.yaml.new", "w", encoding="utf-8").write(dump(st))
 open(f"{out_dir}/routes.yaml.new", "w", encoding="utf-8").write(dump(cfg))
 print("entrypoints:", ", ".join(eps))
