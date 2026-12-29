@@ -458,11 +458,17 @@ r["aes-agent-os"] = {
 # CrowdSec middleware with AppSec off. IP reputation / bans still apply.
 BINARY_APIS = {"4566", "8888", "8200", "8766"}
 import copy
-# Live mode keeps "not banned" for an IP in its cache; the default 60 s let a
-# scanner banned mid-scan go on for almost a minute (measured 58 s on
-# 2026-12-22). 10 s costs one LAPI query per IP per 10 s.
+# Stream mode: every 10 s the gateway fetches the changes to the ban list and looks addresses up in
+# its own memory. All routers share one list. The live mode used before asked CrowdSec about every
+# new address (about 0.1 s of CPU each), so a few hundred new addresses at once made the gateway
+# slow and answer 403 to visitors nobody had banned (2026-12-29).
+# A new ban or an unban takes up to 10 s. updateMaxFailure stays at its default 0: one failed fetch
+# answers 403 to everyone until the next good one. A higher value would lose the existing bans
+# when the gateway starts before CrowdSec (plugin 1.3.5 then asks only for changes).
 for _cfg in m["crowdsec"]["plugin"].values():
-    _cfg["defaultDecisionSeconds"] = 10
+    _cfg["crowdsecMode"] = "stream"
+    _cfg["updateIntervalSeconds"] = 10
+    _cfg.pop("defaultDecisionSeconds", None)  # live mode only
 m["crowdsec-no-appsec"] = copy.deepcopy(m["crowdsec"])
 for _cfg in m["crowdsec-no-appsec"]["plugin"].values():
     _cfg["crowdsecAppsecEnabled"] = False
