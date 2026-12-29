@@ -77,6 +77,10 @@ n8n (Coolify app `n8n`) is reached on port 5678 from the LAN and the tailnet. It
 - **Another webhook sender** (not Telegram) gets 403 until its address range is in `TELEGRAM_HOOK_IPS` in `gw-gen.py`.
 - The editor and `/rest` are not routed publicly: `/n8n/` and `/n8n/rest/login` answer 404.
 
+## Access log
+
+`../scanners/housekeeping.sh` checks the gateway's `access.log` every minute. Over 100 MB it renames the file, sends Traefik `USR1` to open a new one, and keeps the 5 newest old files compressed. CrowdSec reopens the file by itself. The API polls every 3 seconds, so its request history can miss up to about 3 seconds at a rotation.
+
 ## CrowdSec: how long an attacker is blocked
 
 [`../crowdsec/profiles.yaml`](../crowdsec/profiles.yaml) is a copy of the live file, which sits in the CrowdSec config volume. Changing it here changes nothing on the server until it is applied.

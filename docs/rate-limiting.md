@@ -13,6 +13,21 @@ The gateway generator adds a Traefik `rateLimit` middleware, keyed on the client
 | CrowdSec UI login (both entrypoints) | 1 req/s, burst 60, plus CrowdSec IP bans | as above, one router per entrypoint |
 | Binary upload APIs (S3, image, audio) | 200 req/s, burst 400 | TCP peer address |
 
+An IPv6 `/64` counts as one client (`ipv6Subnet: 64`), because one customer owns the whole range and could otherwise use a new address for every request. IPv4 counts per address. The `rate_limit` action below and CrowdSec bans still apply to single IPv6 addresses.
+
+### Open requests
+
+A rate limit does not see slow requests or websockets that stay open. Two `inFlightReq` limits follow it, still before CrowdSec:
+
+| Routers | Per client | Per router, all clients together |
+|---|---|---|
+| Funnel and `:8080` | 100 | 300 |
+| Tailnet-only ports, n8n `:5678`, floci `:4566` | 300 | 600 |
+
+- Measured 2026-12-06 to 2026-12-29: a real public client had at most 58 requests open, the Coolify UI on the tailnet 231.
+- The router limit keeps a flood from many addresses inside one app: that app answers 429 to new visitors, the others keep working.
+- Tested on a throwaway gateway with these middlewares: 500 slow requests from 500 addresses gave 300 answers and 200 times 429, and another app answered normally meanwhile.
+
 Private login entrypoints are left out: the client IP is not visible there, so one bucket would cover every user. Over the limit, the gateway answers `429 Too Many Requests` and the access log records it, so the traffic collector sees it as evidence.
 
 ## 2. Per-IP `rate_limit` action
