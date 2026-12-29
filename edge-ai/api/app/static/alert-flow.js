@@ -968,8 +968,13 @@ async function loadUpdates() {
   box.replaceChildren();
   const details = el("details");
   const when = data.checked_at ? new Date(data.checked_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "–";
+  // A failed backup is not an update: name it first, or it hides behind the count.
+  const updates = waiting.filter((x) => x.kind !== "backup").length;
+  const parts = [];
+  if (updates < waiting.length) parts.push("⚠ การสำรองข้อมูลมีปัญหา");
+  if (updates) parts.push(`มีอัปเดตที่ควรติดตั้ง ${updates} รายการ`);
   details.append(el("summary", "", waiting.length
-    ? `มีอัปเดตที่ควรติดตั้ง ${waiting.length} รายการ · ตรวจล่าสุด ${when}`
+    ? `${parts.join(" · ")} · ตรวจล่าสุด ${when}`
     : `ตัวตรวจอัปเดตไม่ได้รันมาเกิน 3 วัน · ตรวจล่าสุด ${when}`));
   const list = el("ul");
   for (const x of data.items.filter((y) => y.state === "update" || y.state === "major")) {

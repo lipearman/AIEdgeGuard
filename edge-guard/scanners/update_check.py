@@ -1,4 +1,5 @@
-"""Daily check: which security tools, rule sets or OS packages have updates.
+"""Daily check: which security tools, rule sets or OS packages have updates,
+and whether every daily backup ran.
 
 It only looks and reports; it installs nothing (the owner decides when to
 update). The result goes to the spool as updates.json, which the API shows to
@@ -11,11 +12,19 @@ import re
 import subprocess
 import time
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 
 from common import SPOOL, now
 
 RULES_MAX_DAYS = 7  # ET Open and the CrowdSec hub change almost daily
+
+# Daily backups on this server: folder in ~/aiedge-backups -> name shown.
+BACKUPS = {
+    "aiedgeguard": "EdgeGuard", "erpnext": "ERPNext", "ai-helpdesk": "AI Helpdesk",
+    "coolify": "Coolify", "n8n": "n8n", "botpress": "Botpress",
+}
+BACKUP_MAX_HOURS = 26  # they run once a day, 02:00-02:50 Thai time
 
 
 def run(*args, timeout=180):
@@ -154,6 +163,38 @@ def office_ip():
             "note": "IP สาธารณะเปลี่ยน: แก้ " + " และ ".join(missing) if missing else ""}
 
 
+def backup_problem(daily, at):
+    """Why the newest daily backup in this folder cannot be relied on, or ""."""
+    try:
+        good = (daily / "last-success").read_text(encoding="utf-8")
+        stamp, count = good.split()[0], int(re.search(r"files=(\d+)", good).group(1))
+        last = datetime.strptime(stamp, "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+    except (OSError, IndexError, ValueError, AttributeError):
+        return "ไม่พบชุดที่สำเร็จ"
+    folder = daily / stamp
+    if not folder.is_dir() or sum(1 for x in folder.iterdir() if x.stat().st_size) < count:
+        return "ไฟล์ของชุดล่าสุดไม่ครบ"
+    hours = (at - last).total_seconds() / 3600
+    age = f"ชุดล่าสุดอายุ {hours:.0f} ชม."
+    try:
+        log = (daily / "backup.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        log = []
+    ended = [line for line in log if re.match(r"\[[^]]+\] (ok|FAILED) ", line)]
+    if ended and "] FAILED " in ended[-1]:
+        return f"สำรองล้มเหลว {age}"
+    return f"ขาดการสำรอง {age}" if hours > BACKUP_MAX_HOURS else ""
+
+
+def backups(root=Path.home() / "aiedge-backups", at=None):
+    at = at or datetime.now(UTC)
+    bad = [f"{name}: {why}" for folder, name in BACKUPS.items()
+           if (why := backup_problem(root / folder / "daily", at))]
+    return {"name": "การสำรองข้อมูล", "kind": "backup", "latest": "",
+            "current": f"ปกติ {len(BACKUPS) - len(bad)} จาก {len(BACKUPS)} ระบบ",
+            "state": "update" if bad else "ok", "note": ", ".join(bad)}
+
+
 def main():
     items = [
         software("Traefik (gateway)", image_version("aiedge-primary-gateway", ["traefik", "version"]), "traefik/traefik"),
@@ -171,6 +212,7 @@ def main():
         crowdsec_hub(),
         os_packages(),
         office_ip(),
+        backups(),
     ]
     # Trivy's database and the YARA rules refresh themselves every day.
     result = {"checked_at": now(), "items": items,
