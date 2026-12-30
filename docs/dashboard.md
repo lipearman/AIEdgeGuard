@@ -13,6 +13,15 @@ The **AI Triage** tab adds an on-demand Wazuh/Ollama copilot with Thai/English r
 - New read APIs: `GET /api/v1/dashboard/summary`, `GET /api/v1/dashboard/data/{collection}`, `GET /api/v1/dashboard/data/{collection}/{id}`. Collections: requests, incidents, campaigns, decisions, approvals, attacks. Existing array APIs remain compatible.
 - Approval filtering happens before database pagination. Existing confirmation, policy, compare-and-set execution checks, Attack Lab allowlist and kill switch remain in place.
 
+## Attack reports
+
+`/AIEdgeGuard/reports` lists the PDF reports the system writes by itself (`app/reports.py`, drawn by `app/report_pdf.py`). Reading them needs a login with the analyst role or higher.
+
+- One report per visit: an outside address that CrowdSec or the WAF caught, that the AI called an attack, and that has been silent for 15 minutes. If the address comes back later, that visit gets its own report. Addresses in `own_infrastructure` and `protected_ranges`, and GitHub push notices, get none.
+- The numbers come from the gateway log and the decisions. The AI opinion is the one already stored with the incident, so a report uses no LLM quota.
+- The PDF is stored in the `attack_reports` table and is part of the daily database backup. On first start the system also writes reports for the last 7 days.
+- `REPORTS_DAILY_LIMIT` (20) caps the reports of 24 hours; the rest wait. `REPORTS_ENABLED=false` stops new reports and keeps the old ones readable.
+
 ## Collection and limits
 
 `traffic.py` imports gateway JSON access logs into the additive `gateway_requests` table, deduplicating by content fingerprint. Redis saves the file position only after a database commit. On first start it reads the last 2 MB of the log, then follows new complete lines in batches of 500 every 3 seconds. This is retained gateway history, not a reconstruction of all earlier traffic.
