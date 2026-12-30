@@ -8,6 +8,10 @@ picks values that are validated here, and every number comes from a query.
 Everything sent out goes through the same redaction as the analyses. Sensor
 text (`reason`, `event`) can name our own hosts and containers, so it is
 searched here but never sent. Questions and answers are not stored.
+
+The page asks for the answer in steps (one JSON object a line), so a person can
+start reading while the model still writes. Only the last step has been checked
+against the evidence. Other callers get that last step alone.
 """
 
 import asyncio
@@ -21,7 +25,8 @@ from typing import Annotated, Literal
 import httpx
 import psycopg
 import redis.asyncio as aioredis
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi.responses import StreamingResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -365,26 +370,26 @@ async def _count_question() -> None:
         raise HTTPException(status_code=429, detail="chat daily limit reached")
 
 
-async def _twice(call, *args):
-    """A model call, repeated once if the reply is unusable."""
-    for attempt in (1, 2):
-        try:
-            return await call(*args)
-        except (ValueError, TypeError) as exc:
-            if type(exc) not in (ValueError, TypeError):  # budget and config errors
-                raise
-            # The reason only: never the question or the reply.
-            sys.stderr.write(f"[chat] unusable model reply, attempt {attempt}: {str(exc).split(':')[0]}\n")
-            if attempt == 2:
-                raise
+def _unusable(exc: Exception, attempt: int) -> None:
+    """Allow one more model call after an unusable reply; raise everything else."""
+    if type(exc) not in (ValueError, TypeError):  # budget and config errors
+        raise exc
+    # The reason only: never the question or the reply.
+    sys.stderr.write(f"[chat] unusable model reply, attempt {attempt}: {str(exc).split(':')[0]}\n")
+    if attempt == 2:
+        raise exc
 
 
 async def _plan(content: str) -> dict:
-    return await ollama_client.chat_json(PLAN_SYSTEM, content, operator=True)
+    for attempt in (1, 2):
+        try:
+            return await ollama_client.chat_json(PLAN_SYSTEM, content, operator=True)
+        except (ValueError, TypeError) as exc:
+            _unusable(exc, attempt)
 
 
-async def _word(content: str) -> str:
-    text = (await ollama_client.chat_text(ANSWER_SYSTEM, content)).strip()
+def _final(raw: str) -> str:
+    text = raw.strip()
     if text.startswith(("{", "```")):  # the data is JSON, so it may still answer in kind
         try:
             text = str(parse_object(text).get("answer") or "").strip()
@@ -395,23 +400,48 @@ async def _word(content: str) -> str:
     return text[:4000]
 
 
+async def _write(content: str):
+    """The answer as it is written: "text" steps, then one "whole" with all of it."""
+    for attempt in (1, 2):
+        raw, sent = "", 0
+        try:
+            async for piece in ollama_client.stream_text(ANSWER_SYSTEM, content):
+                raw += piece
+                # A reply in JSON is shown only when it can be read as a whole.
+                if raw.strip() and not raw.lstrip().startswith(("{", "`")):
+                    yield {"step": "text", "text": raw[sent:]}
+                    sent = len(raw)
+            yield {"step": "whole", "text": _final(raw)}
+            return
+        except (ValueError, TypeError) as exc:
+            _unusable(exc, attempt)
+            yield {"step": "restart"}
+
+
 def _json(value) -> str:
     # Redacted here so the evidence check compares with what is really sent.
     return json.dumps(redact(value), ensure_ascii=False, default=str)
 
 
-async def answer(body: Question, now: datetime) -> dict:
+async def steps(body: Question, now: datetime):
+    """What happens to a question, as it happens. The last step is the checked result."""
     earlier = [{"question": t.question, "answer": t.answer[:1200]} for t in body.earlier]
-    plan = await _twice(_plan, _json({"now": thai_time(now), "earlier": earlier, "question": body.question}))
+    plan = await _plan(_json({"now": thai_time(now), "earlier": earlier, "question": body.question}))
     search = build_search(plan, body, now)
     (data, alerts), current = await asyncio.gather(look_up(search), in_force(search.ips, now))
     data = {"now": thai_time(now), "in_force_now": current, **data}
     prompt = _json({"earlier": earlier, "data": data, "question": body.question})
-    text = await _twice(_word, prompt)
+    yield {"step": "found", "matching": data["totals"]["matching"], "read": len(alerts)}
+    text = ""
+    async for step in _write(prompt):
+        if step["step"] == "whole":
+            text = step["text"]
+        else:
+            yield step
     refs = {a["ref"] for a in alerts}
     checked = grounding.check({"reasoning_th": text}, prompt)
     unknown = sorted({f"[{r}]" for group in re.findall(r"\[A\d[^\]]*\]", text) for r in re.findall(r"A\d+", group)} - {f"[{r}]" for r in refs})
-    return {
+    yield {"step": "done", "result": {
         "answer": text,
         "alerts": alerts,
         "in_force": {"status": current["status"], "asked_about": current["asked_about"]},
@@ -419,23 +449,65 @@ async def answer(body: Question, now: datetime) -> dict:
         "searched": data["searched"],
         "matching": data["totals"]["matching"],
         "unsupported": [u["value"] for u in checked["unsupported"]] + unknown,
-    }
+    }}  # fmt: skip
+
+
+def _failure(exc: Exception) -> HTTPException | None:
+    """What to tell the person; None for a fault of our own."""
+    for kinds, status, detail in (
+        (LLMBudgetExceeded, 429, "LLM daily limit reached"),
+        (LLMCoolingDown, 503, "LLM is cooling down; try again shortly"),
+        (httpx.HTTPError, 502, "LLM unreachable"),
+        ((TimeoutError, psycopg.errors.QueryCanceled), 504, "took too long; ask about a shorter period"),
+        ((ValueError, TypeError), 502, "LLM returned no usable answer"),
+    ):
+        if isinstance(exc, kinds):
+            return HTTPException(status_code=status, detail=detail)
+    return None
+
+
+async def _work(body: Question, queue: asyncio.Queue) -> None:
+    """Put every step in the queue. The time limit and the free place do not depend on the reader."""
+    try:
+        async with asyncio.timeout(ANSWER_TIMEOUT), _busy:
+            async for step in steps(body, datetime.now(UTC)):
+                queue.put_nowait(step)
+    except Exception as exc:  # noqa: BLE001 -- the reader is told, and it must not wait for ever
+        failure = _failure(exc)
+        if failure is None:
+            sys.stderr.write(f"[chat] failed: {type(exc).__name__}\n")
+            failure = HTTPException(status_code=500, detail="internal error")
+        queue.put_nowait({"step": "error", "status": failure.status_code, "detail": failure.detail})
+
+
+async def _follow(body: Question):
+    """The steps up to the last one. Stops the work when the reader leaves."""
+    queue: asyncio.Queue = asyncio.Queue()
+    task = asyncio.create_task(_work(body, queue))
+    try:
+        while True:
+            step = await queue.get()
+            yield step
+            if step["step"] in ("done", "error"):
+                return
+    finally:
+        task.cancel()
+
+
+async def _lines(body: Question):
+    async for step in _follow(body):
+        yield json.dumps(step, ensure_ascii=False, default=str) + "\n"
 
 
 @router.post("")
-async def ask(body: Question, response: Response, who=Depends(identity.require("analyst"))):
+async def ask(body: Question, response: Response, accept: str = Header(""), who=Depends(identity.require("analyst"))):
     response.headers["Cache-Control"] = "no-store"
     await _count_question()
-    try:
-        async with asyncio.timeout(ANSWER_TIMEOUT), _busy:
-            return await answer(body, datetime.now(UTC))
-    except LLMBudgetExceeded as exc:
-        raise HTTPException(status_code=429, detail="LLM daily limit reached") from exc
-    except LLMCoolingDown as exc:
-        raise HTTPException(status_code=503, detail="LLM is cooling down; try again shortly") from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="LLM unreachable") from exc
-    except (TimeoutError, psycopg.errors.QueryCanceled) as exc:
-        raise HTTPException(status_code=504, detail="took too long; ask about a shorter period") from exc
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=502, detail="LLM returned no usable answer") from exc
+    if "application/x-ndjson" in accept:
+        return StreamingResponse(_lines(body), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"})
+    async for step in _follow(body):
+        if step["step"] == "error":
+            raise HTTPException(status_code=step["status"], detail=step["detail"])
+        if step["step"] == "done":
+            return step["result"]

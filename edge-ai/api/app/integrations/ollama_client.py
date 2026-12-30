@@ -126,6 +126,15 @@ async def chat_text(system_prompt: str, user_content: str) -> str:
         return resp.json().get("message", {}).get("content") or ""
 
 
+async def stream_text(system_prompt: str, user_content: str):
+    """`chat_text` in pieces, as the model writes them. A local model answers in one piece."""
+    if settings.external_llm:
+        async for piece in openai_client.stream_text(system_prompt, user_content):
+            yield piece
+    else:
+        yield await chat_text(system_prompt, user_content)
+
+
 async def chat_json(
     system_prompt: str,
     user_content: str,
