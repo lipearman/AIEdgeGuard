@@ -241,7 +241,7 @@ def main():
         software("Nuclei", nuclei_version(), "projectdiscovery/nuclei",
                  "แก้ IMAGE ใน nuclei_scan.py (template อัปเดตเองก่อนสแกนทุกครั้ง)"),
         rules_age("Suricata กฎ (ET Open)", "aiedge-suricata", "/var/lib/suricata/rules/suricata.rules",
-                  "docker exec aiedge-suricata suricata-update"),
+                  "ปกติอัปเดตเองทุกวัน 06:30 น. ถ้าเก่า ดู ~/aiedge-security/logs/suricata-rules.log"),
         crowdsec_hub(),
         os_packages(),
         office_ip(),
