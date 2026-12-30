@@ -42,6 +42,8 @@ ssh ai-edge-server python3 aiedge-security/scanners/pipeline_test.py
 
 บน server รันเองทุกวัน 07:00 น. (cron ที่ลงท้าย `# edgeguard-selftest`) ผลเต็มอยู่ใน `~/aiedge-security/logs/pipeline-test.log` และผลล่าสุดแสดงที่ Dashboard ช่อง PIPELINE TEST: `PASSED`, `FAILED` พร้อมชื่อขั้นที่ติด หรือ `OVERDUE` ถ้าไม่มีผลใหม่เกิน 26 ชั่วโมง
 
+กฎ Suricata (ET Open) อัปเดตเองทุกวัน 06:30 น. ด้วย `suricata-rules.sh` ซึ่งตรวจกฎใหม่ก่อนสลับ โหลดโดยไม่รีสตาร์ต และกลับไปใช้ชุดเดิมเองถ้า Suricata โหลดไม่ครบ ผลอยู่ใน `~/aiedge-security/logs/suricata-rules.log` ถ้าอัปเดตไม่ได้ติดกัน 7 วัน Alert Flow จะเตือน
+
 ติดตั้งหรืออัปเดตบน server: คัดลอก `edge-guard/scanners/` ไปที่ `~/aiedge-security/scanners/` แล้วรัน `install.sh` (ไม่ใช้ sudo)
 
 ถอนออก: `docker rm -f aiedge-falco aiedge-yara` แล้วลบบรรทัดที่ลงท้าย `# edgeguard-scanners` ใน `crontab -e`

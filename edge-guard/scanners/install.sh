@@ -35,6 +35,8 @@ L=$B/logs; mkdir -p "$L"
   echo "* * * * * bash $S/housekeeping.sh >/dev/null 2>&1 # edgeguard-scanners"
   echo "5 20 * * * bash $S/housekeeping.sh daily >> $L/housekeeping.log 2>&1 # edgeguard-scanners"
   echo "15 20 * * * cd $S && nice -n 15 python3 trivy_scan.py > $L/trivy.log 2>&1 # edgeguard-scanners"
+  # Before the 07:00 pipeline test and the update check, so both see the day's rules (06:30 in Thailand).
+  echo "30 23 * * * bash $S/suricata-rules.sh >> $L/suricata-rules.log 2>&1 # edgeguard-scanners"
   # Look for updates only; the owner installs them (Alert Flow shows the list).
   echo "20 0 * * * cd $S && python3 update_check.py > $L/update-check.log 2>&1 # edgeguard-scanners"
   # Only once the owner has approved it; see nuclei_scan.py.
