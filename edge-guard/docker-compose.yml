@@ -80,6 +80,8 @@ services:
       - ./crowdsec/acquis.yml:/etc/crowdsec/acquis.yaml:ro
       # custom merged appsec config (vpatch + generic + OWASP CRS)
       - ./crowdsec/custom-crs-full.yaml:/etc/crowdsec/appsec-configs/custom-crs-full.yaml:ro
+      # CRS exclusion for GitHub push notices to Coolify (named in custom-crs-full.yaml)
+      - ./crowdsec/appsec-rules/github-webhook-exclusion.yaml:/etc/crowdsec/appsec-rules/github-webhook-exclusion.yaml:ro
       # never ban the gateway host itself (local probes -> XFF 100.99.80.84)
       - ./crowdsec/whitelist-edgeguard.yaml:/etc/crowdsec/parsers/s02-enrich/edgeguard-whitelist.yaml:ro
       # edgeguard custom appsec rules (vercel frontend allow rule)

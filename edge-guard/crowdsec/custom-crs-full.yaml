@@ -6,6 +6,7 @@ name: custom/edge-crs-full
 default_remediation: ban
 inband_rules:
   - crowdsecurity/base-config
+  - edge/github-webhook-exclusion
   - crowdsecurity/vpatch-*
   - crowdsecurity/generic-*
   - crowdsecurity/crs

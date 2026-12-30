@@ -37,6 +37,7 @@ Coolify on ai-edge-server is tailnet-only (see the next section). One request is
 Everything else on that host name still goes to the relay: a `GET` on the same path and Coolify's `/login` answer 404.
 
 - **GitHub's IP ranges** are the list `GITHUB_HOOK_IPS` in `gw-gen.py`, copied from `hooks` in <https://api.github.com/meta>. If GitHub App deliveries start to fail with 403, refresh the list and apply again.
+- **A 403 can also come from the WAF.** The CRS rules take some commit messages and file names for attacks. `crowdsec/appsec-rules/github-webhook-exclusion.yaml` skips the rules that misfired, for those two fields on this path only. To check a new case, run `cscli alerts list` in the CrowdSec container and look for a GitHub address, then `cscli alerts inspect <id> -d` for the rule number. On the server the file is copied into the CrowdSec config volume (`/etc/crowdsec/appsec-rules/`), so copy it again if that volume is recreated.
 - **Network:** `gw-apply.sh` connects the gateway to the Docker network `coolify` (with `--gw-priority -1`, like `aiedge-apps`). It does this, and runs the Coolify checks, only when Coolify is installed on the host.
 - **Registering a GitHub App in Coolify:** use `https://ai-edge-server.tail923b9a.ts.net:8448` as the custom webhook endpoint, because GitHub sends the browser back to Coolify and that needs the logged-in tailnet session. Afterwards, change the App's **Webhook URL** on GitHub to the public URL above.
 
