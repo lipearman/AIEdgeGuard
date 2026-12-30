@@ -1023,6 +1023,11 @@ async function loadAutoActions() {
     const li = el("li", x.active ? "active" : "");
     const state = x.status === "reverted" ? "ยกเลิกแล้ว" : x.status === "failed" ? "ล้มเหลว" : x.active ? `ถึง ${fmt(x.ends)}` : "หมดเวลาแล้ว";
     li.append(el("span", "", `${fmt(x.at)} · ${AUTO_ACTION[x.action] || x.action} `), el("code", "", x.target), el("span", "af-muted", ` · ${state}`));
+    if (x.report_id) {
+      const report = el("a", "", "ดูรายงาน");
+      report.href = "reports#" + Number(x.report_id);
+      li.append(report);
+    }
     if (x.active) {
       const button = el("button", "", "ยกเลิกทันที");
       button.type = "button";

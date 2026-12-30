@@ -631,7 +631,8 @@ UPDATE incidents SET analysis = analysis || %(patch)s::jsonb
 AUTO_LABEL = "auto (policy L1)"  # app.agents.decider.AUTO_LABEL
 AUTO_SQL = """
 SELECT id, created_at, executed_at, action, target, duration_seconds, status,
-       policy_reason, incident_alert_id
+       policy_reason, incident_alert_id,
+       (SELECT max(r.id) FROM attack_reports r WHERE r.decision_ids @> to_jsonb(decisions.id)) AS report_id
   FROM decisions
  WHERE decided_by = %(label)s AND created_at > now() - interval '7 days'
  ORDER BY id DESC LIMIT 50
@@ -651,6 +652,7 @@ def shape_auto(rows, now):
             "ends": ends.isoformat() if ends else None, "action": r["action"],
             "target": r["target"], "status": r["status"], "active": active,
             "reason": r.get("policy_reason") or "", "alert_id": r.get("incident_alert_id") or "",
+            "report_id": r.get("report_id"),
         })
     return {"auto_execute": bool(settings.defense_auto_execute), "items": items,
             "active": sum(1 for x in items if x["active"])}

@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from app import applicability, assets, case_checks, cases, epss, evaluation, gateway_flow, intelligence, investigation, knowledge, retro_hunt, reviews, telemetry, traffic, triage, watcher, worker
 from app.agents import attack, decider, decision, defense, detection, learning
 from app import alert_flow, arena, chat, comparison, live_feed
-from app import containment, decision_log, identity, signoffs
+from app import containment, decision_log, identity, reports, signoffs
 from app.agents.analysis import AnalysisResult, analyze_event
 from app.config import settings
 from app.integrations import crowdsec_client, dashboard_db, db, ollama_client, openai_client
@@ -61,6 +61,7 @@ async def lifespan(app: FastAPI):
     await case_checks.init_schema()
     await identity.init_schema()
     await signoffs.init_schema()
+    await reports.init_schema()
     _background.append(asyncio.create_task(cases.run()))
     _background.append(asyncio.create_task(live_feed.feed.run()))
     if settings.intelligence_enabled:
@@ -79,6 +80,8 @@ async def lifespan(app: FastAPI):
         _background.append(asyncio.create_task(detection.run()))
     if settings.decide_enabled:
         _background.append(asyncio.create_task(decider.run()))
+    if settings.reports_enabled:
+        _background.append(asyncio.create_task(reports.run()))
     if settings.learning_enabled and settings.external_llm:
         sys.stderr.write(f"[learning] not started: {ollama_client.EMBEDDINGS_UNAVAILABLE}\n")
     elif settings.learning_enabled:
@@ -112,6 +115,7 @@ app.include_router(comparison.router)
 app.include_router(identity.router)
 app.include_router(containment.router)
 app.include_router(signoffs.router)
+app.include_router(reports.router)
 
 
 Collection = Literal[
@@ -242,6 +246,12 @@ async def alert_flow_page():
 async def chat_page():
     """Ask questions about stored alerts (login needed to send one)."""
     return FileResponse(_STATIC / "chat.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/reports", include_in_schema=False)
+async def reports_page():
+    """Attack reports as PDF (login needed to list or open one)."""
+    return FileResponse(_STATIC / "reports.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/gateway-flow-classic", include_in_schema=False)

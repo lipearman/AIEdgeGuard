@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     request_max_rows: int = 100000
     request_retention_days: int = 7
 
+    reports_enabled: bool = True  # a PDF per attack on the web gateway (app/reports.py)
+    reports_daily_limit: int = 20  # per 24 hours, so a botnet cannot fill the disk
+
     # Project Comparison only requests fixed routes registered by an administrator.
     comparison_projects_json: str = "[]"
     comparison_autobot_url: str = ""
