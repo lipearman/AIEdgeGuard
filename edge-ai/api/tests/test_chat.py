@@ -1,12 +1,13 @@
 """Chat about stored alerts: what is searched, what is sent out, who may ask."""
 
+import asyncio
 import json
 import os
 import sys
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -75,14 +76,34 @@ class InForceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(found, {"status": "unavailable", "asked_about": []})
 
 
+async def stream(reply):
+    for piece in [reply] if isinstance(reply, (str, Exception)) else reply:
+        if isinstance(piece, Exception):
+            raise piece
+        yield piece
+
+
 class ReplyTests(unittest.IsolatedAsyncioTestCase):
-    async def word(self, *replies):
-        model = AsyncMock(side_effect=replies)
-        with patch.object(chat.ollama_client, "chat_text", model), patch.object(chat.sys, "stderr"):
+    async def steps(self, *replies):
+        """The steps shown and the model calls made; a reply is a list of pieces or an error."""
+        model, seen = Mock(side_effect=[stream(r) for r in replies]), []
+        with patch.object(chat.ollama_client, "stream_text", model), patch.object(chat.sys, "stderr"):
             try:
-                return await chat._twice(chat._word, "c"), model.await_count
+                async for step in chat._write("c"):
+                    seen.append(step.get("text", step["step"]))
             except Exception as exc:  # noqa: BLE001 - the type is what is tested
-                return type(exc), model.await_count
+                seen.append(type(exc))
+        return seen, model.call_count
+
+    async def word(self, reply, *more):
+        seen, calls = await self.steps(reply, *more)
+        return seen[-1], calls
+
+    async def test_pieces_are_shown_as_they_come(self):
+        self.assertEqual(await self.steps([" ", "a", "b [A1]"]), ([" a", "b [A1]", "ab [A1]"], 1))
+        # JSON is held back until it is whole; a broken stream starts over.
+        self.assertEqual(await self.steps(['{"ans', 'wer": "ok"}']), (["ok"], 1))
+        self.assertEqual(await self.steps(["half", ValueError("cut")], ["ok"]), (["half", "restart", "ok", "ok"], 2))
 
     async def test_prose_and_json_replies_are_both_read(self):
         for reply in ("ok", " ok\n", '{"answer": "ok"}', '```json\n{"answer": "ok"}\n```'):
@@ -97,6 +118,16 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.word(error), (type(error), 1))
 
 
+DONE = [{"step": "found", "matching": 3, "read": 2}, {"step": "text", "text": "ตอบ"}, {"step": "done", "result": {"answer": "ตอบ"}}]
+
+
+async def played(steps):
+    for step in steps:
+        if isinstance(step, Exception):
+            raise step
+        yield step
+
+
 class AccessTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, body, key=True, **patches):
         headers = {"X-Operation-Key": "k"} if key else {}
@@ -104,15 +135,15 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main.settings, "operation_key", "k"),
             patch.object(chat.identity, "audit", AsyncMock()),
             patch.object(chat, "_count_question", patches.get("count", AsyncMock())),
-            patch.object(chat, "answer", patches.get("answer", AsyncMock(return_value={"answer": "ok"}))) as answer,
+            patch.object(chat, "steps", Mock(side_effect=lambda *_: played(patches.get("steps", DONE)))) as steps,
         ):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
-                return await client.post("/api/v1/chat", json=body, headers=headers), answer
+                return await client.post("/api/v1/chat", json=body, headers=headers | patches.get("headers", {})), steps
 
     async def test_login_is_needed_and_input_is_bounded(self):
-        response, answer = await self.post({"question": "x"}, key=False)
+        response, steps = await self.post({"question": "x"}, key=False)
         self.assertEqual(response.status_code, 403)
-        answer.assert_not_awaited()
+        steps.assert_not_called()
         self.assertEqual((await self.post({"question": "x"}))[0].status_code, 200)
         turn = {"question": "q", "answer": "a"}
         for bad in ({"question": " "}, {"question": "x" * 501}, {"question": "x", "earlier": [turn] * 5}):
@@ -121,8 +152,37 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_failures_say_what_happened(self):
         for error, status in ((LLMBudgetExceeded("x"), 429), (httpx.ConnectError("x"), 502),
                               (TimeoutError(), 504), (ValueError("x"), 502)):
-            response, _ = await self.post({"question": "x"}, answer=AsyncMock(side_effect=error))
+            response, _ = await self.post({"question": "x"}, steps=[DONE[0], error])
             self.assertEqual(response.status_code, status)
+
+    async def test_the_page_gets_the_steps_and_others_the_result(self):
+        self.assertEqual((await self.post({"question": "x"}))[0].json(), {"answer": "ตอบ"})
+        ask = {"headers": {"Accept": "application/x-ndjson"}}
+        response, _ = await self.post({"question": "x"}, **ask)
+        self.assertEqual([json.loads(x) for x in response.text.splitlines()], DONE)
+        with patch.object(chat.sys, "stderr"):
+            for error, status in ((TimeoutError(), 504), (RuntimeError("secret"), 500)):
+                response, _ = await self.post({"question": "x"}, steps=[*DONE[:2], error], **ask)
+                last = json.loads(response.text.splitlines()[-1])
+                self.assertEqual((response.status_code, last["step"], last["status"]), (200, "error", status))
+                self.assertNotIn("secret", response.text)
+
+    async def test_a_reader_who_leaves_stops_the_work(self):
+        stopped = asyncio.Event()
+
+        async def slow(*_):
+            try:
+                yield DONE[0]
+                await asyncio.sleep(60)
+            finally:
+                stopped.set()
+
+        with patch.object(chat, "steps", slow):
+            reader = chat._follow(chat.Question(question="x"))
+            await anext(reader)
+            await reader.aclose()
+            await asyncio.wait_for(stopped.wait(), 2)
+        self.assertFalse(chat._busy.locked())
 
     async def test_daily_question_limit(self):
         client = AsyncMock()
@@ -172,13 +232,13 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
             await conn.commit()
 
     async def ask(self, question, plan=None, reply="ok"):
-        planner, writer = AsyncMock(return_value=plan or {}), AsyncMock(return_value=reply)
+        planner, writer = AsyncMock(return_value=plan or {}), Mock(side_effect=lambda *_: stream(reply))
         bans = AsyncMock(return_value=[{"type": "ban", "origin": "edgeguard-ai", "value": "8.8.8.8", "duration": "30m"}])
-        with (patch.object(chat.ollama_client, "chat_json", planner), patch.object(chat.ollama_client, "chat_text", writer),
+        with (patch.object(chat.ollama_client, "chat_json", planner), patch.object(chat.ollama_client, "stream_text", writer),
               patch.object(chat.crowdsec_client, "list_decisions", bans),
               patch.object(chat.throttle_store, "list_throttles", AsyncMock(return_value=[]))):
-            result = await chat.answer(chat.Question(question=question), NOW)
-        return result, "\n".join(call.args[1] for call in planner.await_args_list + writer.await_args_list)
+            result = [step async for step in chat.steps(chat.Question(question=question), NOW)][-1]["result"]
+        return result, "\n".join(call.args[1] for call in planner.await_args_list + writer.call_args_list)
 
     async def test_numbers_come_from_the_database_and_names_stay_here(self):
         result, sent = await self.ask("วันนี้มีอะไรบ้าง", reply="8.8.8.8 [A1]")

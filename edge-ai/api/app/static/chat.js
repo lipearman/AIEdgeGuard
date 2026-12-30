@@ -25,6 +25,7 @@
     [/login required/i, "ต้องเข้าสู่ระบบก่อนถาม กดปุ่ม LOGIN มุมบน"],
     [/cannot do this/i, "บัญชีนี้ไม่มีสิทธิ์ใช้แชต ต้องเป็น analyst ขึ้นไป"],
   ];
+  const known = (text) => ERRORS.find(([pattern]) => pattern.test(text))?.[1];
   const earlier = [];
   let busy = false;
   let turns = 0;
@@ -128,10 +129,22 @@
     box.append(p);
   }
 
+  // The server sends one JSON object a line: "found", "text" pieces, then "done" or "error".
+  async function* steps(response) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const lines = (rest + value).split("\n");
+      rest = lines.pop();
+      for (const text of lines) if (text) yield JSON.parse(text);
+    }
+  }
+
   async function explain(response) {
     const text = await response.text().catch(() => "");
-    const known = ERRORS.find(([pattern]) => pattern.test(text));
-    if (known) return known[1];
+    if (known(text)) return known(text);
     // The gateway's WAF reads questions too, and answers 403 with its own page.
     if (response.status === 403)
       return "WAF ของเราบล็อกคำถามนี้ เพราะมีข้อความคล้ายการโจมตี ลองถามด้วยคำธรรมดา ไม่ต้องใส่โค้ดหรือ path";
@@ -148,19 +161,47 @@
     $("newChat").hidden = false;
     $("log").append(node("div", "turn-question", question));
     const box = node("div", "turn-answer");
-    box.append(node("p", "waiting", "กำลังค้นเหตุการณ์และเรียบเรียงคำตอบ ประมาณ 10–20 วินาที"));
+    const status = node("p", "waiting", "กำลังแปลคำถามเป็นการค้นหา");
+    const draft = node("div");
+    // Screen readers get the finished answer once, not every piece of it.
+    box.setAttribute("aria-busy", "true");
+    box.append(status, draft);
     $("log").append(box);
     box.scrollIntoView({ block: "end" });
     let failure = "";
+    let text = "";
+    let result = null;
+    const top = () => box.previousElementSibling.scrollIntoView({ block: "start" });
     try {
       const response = await fetch("api/v1/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
         body: JSON.stringify({ question, earlier: earlier.slice(-MAX_EARLIER) }),
       });
       if (!response.ok) failure = await explain(response);
       else {
-        const result = await response.json();
+        for await (const step of steps(response)) {
+          if (step.step === "found") {
+            status.textContent = step.matching
+              ? `พบ ${step.matching.toLocaleString()} เหตุการณ์ กำลังเรียบเรียงคำตอบ`
+              : "ไม่พบเหตุการณ์ที่ตรงกัน กำลังเรียบเรียงคำตอบ";
+          } else if (step.step === "text") {
+            // Scroll once, then leave the page still for the person who is reading.
+            if (!text) { status.textContent = "กำลังเขียน · ยังไม่ได้ตรวจหลักฐาน"; top(); }
+            text += step.text;
+            draft.replaceChildren();
+            write(draft, text, turn, new Set());
+          } else if (step.step === "restart") {
+            text = "";
+            draft.replaceChildren();
+            status.textContent = "คำตอบแรกใช้ไม่ได้ กำลังเขียนใหม่";
+          } else if (step.step === "error") {
+            failure = known(step.detail) || "ถามไม่สำเร็จ ลองใหม่อีกครั้ง";
+          } else if (step.step === "done") result = step.result;
+        }
+        if (!result && !failure) failure = "การเชื่อมต่อขาดก่อนตอบจบ ลองถามใหม่อีกครั้ง";
+      }
+      if (result) {
         box.replaceChildren();
         write(box, result.answer, turn, new Set(result.alerts.map((a) => a.ref)));
         if (result.unsupported.length)
@@ -178,9 +219,10 @@
       box.replaceChildren(node("p", "", failure));
       if (!$("question").value) $("question").value = question;
     }
+    box.removeAttribute("aria-busy");
     busy = false;
     state();
-    box.previousElementSibling.scrollIntoView({ block: "start" });
+    if (failure || !text) top();
     $("question").focus({ preventScroll: true });
   }
 
